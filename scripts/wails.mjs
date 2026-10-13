@@ -14,6 +14,6 @@ const args = action === 'test'
 const env = { ...process.env };
 if (go.includes('/') || go.includes('\\')) env.PATH = `${dirname(go)}${delimiter}${env.PATH || ''}`;
 const child = spawn(go, args, { cwd: join(root, 'server'), env, stdio: 'inherit' });
-child.on('error', error => { console.error(`Unable to run Go: ${error.message}. Install Go 1.26.6+ or set GO to its executable.`); process.exitCode = 1; });
+child.on('error', error => { console.error(`Unable to run Go: ${error.message}. Install Go 1.26.9+ or set GO to its executable.`); process.exitCode = 1; });
 child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));

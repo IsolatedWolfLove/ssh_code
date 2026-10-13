@@ -43,7 +43,7 @@ SSH Studio is a desktop SSH workspace for working on remote machines without bou
 - Optional remote `nvidia-smi` for GPU metrics; CPU, memory and disk are read from `/proc` and `df`.
 - Optional remote `typescript-language-server` and `typescript` for TypeScript/JavaScript language intelligence.
 - Optional remote `Xvfb` and `ffmpeg` with X11 capture support for Vision Mode.
-- Go 1.26.6+ for the desktop backend. Linux builds need `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`; Windows uses WebView2; macOS needs Xcode command line tools.
+- Go 1.26.9+ for the desktop backend. Linux builds need `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`; Windows uses WebView2; macOS needs Xcode command line tools.
 
 ## Development
 

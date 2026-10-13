@@ -43,7 +43,7 @@ SSH Studio 是一个桌面端 SSH 远程工作区工具，用来把终端、SFTP
 - 可选：远程机器安装 `nvidia-smi`，用于 GPU 指标；CPU、内存和磁盘通过 `/proc` 和 `df` 读取。
 - 可选：远程工作区安装 `typescript-language-server` 和 `typescript`，用于 TypeScript/JavaScript 语言智能。
 - 可选：远程机器安装支持 X11 捕获的 `Xvfb` 和 `ffmpeg`，用于 Vision Mode。
-- 桌面后端需要 Go 1.26.6+。Linux 构建需要 `libgtk-3-dev` 和 `libwebkit2gtk-4.1-dev`；Windows 需要 WebView2；macOS 需要 Xcode 命令行工具。
+- 桌面后端需要 Go 1.26.9+。Linux 构建需要 `libgtk-3-dev` 和 `libwebkit2gtk-4.1-dev`；Windows 需要 WebView2；macOS 需要 Xcode 命令行工具。
 
 ## 开发
 

@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 /**
  * A minimal but protocol-correct in-process SFTP server backed by a real
  * directory on disk. It implements enough of the SFTP surface for the transfer
@@ -48,7 +49,11 @@ function statsToAttrs(stats: fs.Stats): Attributes {
 
 export async function startSftpServer(rootDir: string): Promise<SftpTestServer> {
   await fsp.mkdir(rootDir, { recursive: true });
-  const hostKey = utils.generateKeyPairSync('ed25519').private;
+  const hostKey = generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    privateKeyEncoding: { type: 'sec1', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  }).privateKey;
 
   const server = new Server({ hostKeys: [hostKey] }, (client) => {
     client.on('authentication', (ctx) => ctx.accept());

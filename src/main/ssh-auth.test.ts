@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,19 @@ import type { AddressInfo } from 'node:net';
 import type { ConnectConfig } from 'ssh2';
 import { afterEach, expect, test, vi } from 'vitest';
 import { buildAutomaticAuth } from './ssh-auth';
+
+// ssh2's OpenSSH Ed25519 generator occasionally produces malformed keys.
+// Node's SEC1 encoder gives the local handshake tests stable ECDSA fixtures.
+function generateTestKey() {
+  const key = generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    privateKeyEncoding: { type: 'sec1', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  }).privateKey;
+  const parsed = ssh2.utils.parseKey(key);
+  if (parsed instanceof Error) throw parsed;
+  return { private: key, public: parsed.type + ' ' + parsed.getPublicSSH().toString('base64') };
+}
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -25,7 +39,7 @@ async function setupHome() {
 
 async function handshake(config: ConnectConfig, method: 'none' | 'keyboard' | 'key', accepted?: Buffer) {
   const attempts: string[] = [];
-  const server = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] });
+  const server = new ssh2.Server({ hostKeys: [generateTestKey().private] });
   server.on('connection', (client) => {
     client.on('error', () => undefined);
     client.on('authentication', (context) => {
@@ -71,8 +85,8 @@ test('automatic auth accepts none and forwards Tailscale check prompts', async (
 
 test('stale agent and invalid/unauthorized defaults do not block a later key; config supports concurrent reuse', async () => {
   const directory = await setupHome();
-  const rejected = ssh2.utils.generateKeyPairSync('ed25519');
-  const accepted = ssh2.utils.generateKeyPairSync('ed25519');
+  const rejected = generateTestKey();
+  const accepted = generateTestKey();
   await writeFile(path.join(directory, '.ssh', 'id_rsa'), rejected.private);
   await writeFile(path.join(directory, '.ssh', 'id_ecdsa'), 'invalid');
   await writeFile(path.join(directory, '.ssh', 'id_ed25519'), accepted.private);

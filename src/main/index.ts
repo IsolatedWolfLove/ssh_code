@@ -545,10 +545,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.savedConnectionsUpdateWorkspace, (_event, savedConnectionId: string, workspacePath: string) =>
     getSavedConnectionStore().updateWorkspacePath(savedConnectionId, workspacePath),
   );
-  ipcMain.handle(IPC_CHANNELS.savedConnectionsImportSshConfig, async () => { const homeDirectory = os.homedir(); const sourcePath = path.join(homeDirectory, '.ssh', 'config'); let config: string; try { config = await readFile(sourcePath, 'utf8'); } catch (error) { if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return { imported: 0, skipped: 0, sourcePath }; throw error; } const entries = parseSshConfig(config, os.userInfo().username, homeDirectory).map((entry) => {
-      if (!process.env.SSH_AUTH_SOCK || (!entry.privateKeyPath && entry.authMethod !== 'agent')) return entry;
-      return { ...entry, authMethod: 'agent' as const, agentSocket: process.env.SSH_AUTH_SOCK, jumpHost: entry.jumpHost ? { ...entry.jumpHost, agentSocket: process.env.SSH_AUTH_SOCK } : undefined };
-    }); const imported = await getSavedConnectionStore().importConnections(entries); return { imported, skipped: entries.length - imported, sourcePath }; });
+  ipcMain.handle(IPC_CHANNELS.savedConnectionsImportSshConfig, async () => { const homeDirectory = os.homedir(); const sourcePath = path.join(homeDirectory, '.ssh', 'config'); let config: string; try { config = await readFile(sourcePath, 'utf8'); } catch (error) { if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return { imported: 0, skipped: 0, sourcePath }; throw error; } const entries = parseSshConfig(config, os.userInfo().username, homeDirectory); const imported = await getSavedConnectionStore().importConnections(entries); return { imported, skipped: entries.length - imported, sourcePath }; });
   ipcMain.handle(IPC_CHANNELS.readDir, (event, remotePath: string) =>
     getSessionManager(event.sender.id).readDir(remotePath),
   );

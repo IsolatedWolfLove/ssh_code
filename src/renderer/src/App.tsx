@@ -1,3 +1,4 @@
+import { needsPrivateKeyPassphrase } from './ssh-auth-recovery';
 import { VideoObserverWindow } from './components/VideoObserverWindow';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { Camera, Check, ChevronDown, CircleAlert, Copy, ExternalLink, FolderSearch, PlugZap, RefreshCw, Search, Download, Upload, Trash2, PencilLine, TerminalSquare, X } from 'lucide-react';
@@ -984,16 +985,20 @@ export function App() {
       void loadSavedConnections(true);
     } catch (error) {
       const message = getErrorMessage(error, 'Unable to connect');
-      if (/private key|passphrase/i.test(message)) {
-    try {
-          const savedInput = await api.getSavedConnectionInput(savedConnection.id);
-          const passphrase = window.prompt('Enter SSH private key passphrase (leave blank if none):', '');
+      setStatusMessage(message);
+      try {
+        const savedInput = await api.getSavedConnectionInput(savedConnection.id);
+        setConnectionForm(savedInput);
+        if (needsPrivateKeyPassphrase(savedInput, message)) {
+          const passphrase = window.prompt('Enter passphrase for the encrypted SSH private key:', '');
           if (passphrase !== null) {
             setConnectionForm({ ...savedInput, passphrase });
             setStatusMessage('Passphrase filled in. Press Connect to retry.');
-          } else setStatusMessage(message);
-        } catch { setStatusMessage(message); }
-      } else setStatusMessage(message);
+          }
+        }
+      } catch {
+        // Keep the original connection error if loading its settings fails.
+      }
     } finally {
       setBusyAction(null);
       setActiveSavedConnectionId(null);

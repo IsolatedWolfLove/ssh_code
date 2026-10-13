@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import { lstat as fsLstat } from 'node:fs/promises';
 import net, { type AddressInfo, type Server as NetServer, type Socket as NetSocket } from 'node:net';
 import path from 'node:path';
+import { buildAutomaticAuth } from './ssh-auth';
 import { PassThrough, Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -276,6 +277,11 @@ function classifyConnectionError(error: unknown): ConnectionDiagnostic {
   const message = getErrorMessage(error, 'Unable to connect to the remote host');
   const lower = message.toLowerCase();
 
+  if (lower.includes('agent socket')) {
+    return { code: 'authenticationFailed', message: 'SSH agent unavailable',
+      recoveryHint: 'Check SSH_AUTH_SOCK or select Auto or Tailscale SSH authentication.', recoverable: true };
+  }
+
   if (
     lower.includes('all configured authentication methods failed') ||
     lower.includes('permission denied') ||
@@ -308,7 +314,6 @@ function classifyConnectionError(error: unknown): ConnectionDiagnostic {
   if (
     lower.includes('private key') ||
     lower.includes('passphrase') ||
-    lower.includes('agent socket is required') ||
     lower.includes('cannot parse privatekey')
   ) {
     return {
@@ -2734,6 +2739,14 @@ export class SshSessionManager {
       };
     }
 
+    if (authMethod === 'auto') {
+      config.readyTimeout = 120000;
+      config.authHandler = await buildAutomaticAuth(input);
+      config.tryKeyboard = true;
+      config.password = input.password || undefined;
+      return config;
+    }
+
     if (authMethod === 'privateKey') {
       const privateKeyPath = input.privateKeyPath?.trim() ?? '';
       if (privateKeyPath === '') {
@@ -2748,7 +2761,7 @@ export class SshSessionManager {
     }
 
     if (authMethod === 'agent') {
-      const agentSocket = input.agentSocket?.trim() ?? '';
+      const agentSocket = input.agentSocket?.trim() || process.env.SSH_AUTH_SOCK || '';
       if (agentSocket === '') {
         throw new Error('Agent socket is required');
       }
@@ -4128,7 +4141,7 @@ export class SshSessionManager {
       });
     };
 
-    if (metadata?.authMethod === 'tailscale') {
+    if (config.tryKeyboard) {
       client.on('banner', (message) => {
         const trimmed = message.trim();
         if (trimmed !== '') {
@@ -4142,7 +4155,7 @@ export class SshSessionManager {
         if (lines.length > 0) {
           emitTailscaleAuthState(lines.join('\n'));
         }
-        finish(prompts.map(() => ''));
+        finish(prompts.map(() => config.password ?? ''));
       });
       client.on('error', (error: Error) => {
         const message = getErrorMessage(error, 'Tailscale SSH authentication failed');
@@ -4244,6 +4257,11 @@ export class SshSessionManager {
       // See createConnectedClient: this remains installed after the handshake
       // listeners have settled and protects against late ECONNRESET events.
       client.on('error', () => undefined);
+      if (config.tryKeyboard) {
+        client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
+          finish(prompts.map(() => config.password ?? ''));
+        });
+      }
       let settled = false;
       const timeout = setTimeout(() => {
         if (settled) {

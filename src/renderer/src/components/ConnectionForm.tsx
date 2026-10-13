@@ -67,6 +67,7 @@ function formatLastConnectedAt(value: string): string {
 
 function formatAuthMethod(method: SavedConnectionSummary['authMethod']): string {
   switch (method) {
+    case 'auto': return 'Auto';
     case 'privateKey': return 'SSH Key';
     case 'agent': return 'Agent';
     case 'tailscale': return 'Tailscale SSH';
@@ -121,15 +122,13 @@ export function ConnectionForm({
     (jumpHost.host.trim() === '' ||
       jumpHost.username.trim() === '' ||
       (jumpHost.authMethod === 'password' && jumpHost.password === '') ||
-      (jumpHost.authMethod === 'privateKey' && (jumpHost.privateKeyPath ?? '').trim() === '') ||
-      (jumpHost.authMethod === 'agent' && (jumpHost.agentSocket ?? '').trim() === ''));
+      (jumpHost.authMethod === 'privateKey' && (jumpHost.privateKeyPath ?? '').trim() === ''));
   const connectDisabled =
     isBusy ||
     (authMethod !== 'tailscale' && value.host.trim() === '') ||
     (authMethod !== 'tailscale' && value.username.trim() === '') ||
     (authMethod === 'password' && value.password === '') ||
     (authMethod === 'privateKey' && (value.privateKeyPath ?? '').trim() === '') ||
-    (authMethod === 'agent' && (value.agentSocket ?? '').trim() === '') ||
     hasInvalidJumpHost ||
     (authMethod !== 'tailscale' &&
       hostVerification === 'knownHosts' &&
@@ -182,6 +181,9 @@ export function ConnectionForm({
           ) : null}
 
       <div className="auth-choice-row" role="group" aria-label="Authentication method">
+        <button type="button" className={`auth-choice-button ${authMethod === 'auto' ? 'auth-choice-button-active' : ''}`} aria-pressed={authMethod === 'auto'} onClick={() => onChange({ ...value, authMethod: 'auto' })}>
+          <ScanSearch size={14} /><span>Auto</span>
+        </button>
         <button
           type="button"
           className={`auth-choice-button ${authMethod === 'password' ? 'auth-choice-button-active' : ''}`}
@@ -293,15 +295,15 @@ export function ConnectionForm({
                 </label>
               </div>
               <div className="auth-choice-row">
-                {(['password', 'privateKey', 'agent'] as const).map((method) => (
+                {(['auto', 'password', 'privateKey', 'agent'] as const).map((method) => (
                   <button key={method} type="button" className={`auth-choice-button ${jumpHost.authMethod === method ? 'auth-choice-button-active' : ''}`} onClick={() => onChange({ ...value, jumpHost: { ...jumpHost, authMethod: method } })}>
-                    <span>{method === 'password' ? 'Password' : method === 'privateKey' ? 'SSH Key' : 'Agent'}</span>
+                    <span>{method === 'auto' ? 'Auto' : method === 'password' ? 'Password' : method === 'privateKey' ? 'SSH Key' : 'Agent'}</span>
                   </button>
                 ))}
               </div>
               {jumpHost.authMethod === 'password' ? <label><span>Password</span><input type="password" value={jumpHost.password} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, password: event.target.value } })} placeholder="Jump host password" /></label> : null}
               {jumpHost.authMethod === 'privateKey' ? <><label><span>Private Key</span><input value={jumpHost.privateKeyPath ?? ''} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, privateKeyPath: event.target.value } })} placeholder="Path to private key file" /></label><label><span>Passphrase</span><input type="password" value={jumpHost.passphrase ?? ''} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, passphrase: event.target.value } })} placeholder="Optional key passphrase" /></label></> : null}
-              {jumpHost.authMethod === 'agent' ? <label><span>Agent Socket</span><input value={jumpHost.agentSocket ?? ''} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, agentSocket: event.target.value } })} placeholder="Path to SSH agent socket or pipe" /></label> : null}
+              {jumpHost.authMethod === 'agent' ? <label><span>Agent Socket</span><input value={jumpHost.agentSocket ?? ''} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, agentSocket: event.target.value } })} placeholder="Optional; defaults to SSH_AUTH_SOCK" /></label> : null}
             </div>
           ) : null}
         </>
@@ -333,6 +335,8 @@ export function ConnectionForm({
         </label>
       ) : null}
 
+      {authMethod === 'auto' ? <p className="connection-help">Try SSH agent and default keys automatically. Tailscale SSH verification is supported.</p> : null}
+
       {authMethod === 'privateKey' ? (
         <>
           <label>
@@ -361,7 +365,7 @@ export function ConnectionForm({
           <input
             value={value.agentSocket ?? ''}
             onChange={handleField('agentSocket')}
-            placeholder="Path to SSH agent socket or pipe"
+            placeholder="Optional; defaults to SSH_AUTH_SOCK"
           />
         </label>
       ) : null}

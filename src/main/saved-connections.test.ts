@@ -35,3 +35,17 @@ test('SSH config import leaves an existing Tailscale connection authentication i
   expect(imported).toBe(0);
   expect(await store.getConnectInput(id)).toMatchObject({ authMethod: 'tailscale', privateKeyPath: '' });
 });
+
+test('automatic auth and jump auth survive save/load without requiring a socket', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssh-studio-connections-'));
+  temporaryDirectories.push(directory);
+  const store = new SavedConnectionStore(directory);
+  const input = {
+    host: 'workstation', port: 22, username: 'alice', authMethod: 'auto' as const, password: '',
+    jumpHost: { host: 'bastion', port: 22, username: 'alice', authMethod: 'auto' as const, password: '' },
+  };
+  await store.saveConnection(input);
+  const reloaded = new SavedConnectionStore(directory);
+  const id = store.getConnectionId(input);
+  expect(await reloaded.getConnectInput(id)).toMatchObject(input);
+});

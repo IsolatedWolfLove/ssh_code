@@ -36,7 +36,7 @@ func TestParse_SimpleHostBlock(t *testing.T) {
 func TestParse_DefaultsWhenDirectivesMissing(t *testing.T) {
 	// No HostName -> host falls back to the alias itself. No User -> falls
 	// back to defaultUsername. No Port -> defaults to 22. No IdentityFile ->
-	// authMethod falls back to 'agent'.
+	// authMethod falls back to 'auto'.
 	config := "Host bare\n"
 
 	got := Parse(config, "defaultuser", "/home/defaultuser")
@@ -47,7 +47,7 @@ func TestParse_DefaultsWhenDirectivesMissing(t *testing.T) {
 			Host:             "bare",
 			Port:             22,
 			Username:         "defaultuser",
-			AuthMethod:       "agent",
+			AuthMethod:       "auto",
 			HostVerification: "off",
 		},
 	}
@@ -61,16 +61,13 @@ func TestParse_WildcardAndNegatedAliasesSkipped(t *testing.T) {
 
 	got := Parse(config, "defaultuser", "/home/defaultuser")
 
-	// "*" is filtered out of its own Host line entirely (no aliases left ->
-	// block is skipped). "bastion" survives (no glob chars); "!excluded" and
-	// "host?" are filtered.
 	want := []ImportedConnection{
 		{
 			DisplayName:      "bastion",
 			Host:             "bastion.example.com",
 			Port:             22,
-			Username:         "defaultuser",
-			AuthMethod:       "agent",
+			Username:         "nobody",
+			AuthMethod:       "auto",
 			HostVerification: "off",
 		},
 	}
@@ -90,7 +87,7 @@ func TestParse_MultipleHostBlocksAndAliasesOnOneLine(t *testing.T) {
 			Host:             "shared.example.com",
 			Port:             22,
 			Username:         "deploy",
-			AuthMethod:       "agent",
+			AuthMethod:       "auto",
 			HostVerification: "off",
 		},
 		{
@@ -98,7 +95,7 @@ func TestParse_MultipleHostBlocksAndAliasesOnOneLine(t *testing.T) {
 			Host:             "shared.example.com",
 			Port:             22,
 			Username:         "deploy",
-			AuthMethod:       "agent",
+			AuthMethod:       "auto",
 			HostVerification: "off",
 		},
 	}
@@ -118,7 +115,7 @@ func TestParse_CommentsAndBlankLinesIgnored(t *testing.T) {
 			Host:             "example.com",
 			Port:             22,
 			Username:         "alice",
-			AuthMethod:       "agent",
+			AuthMethod:       "auto",
 			HostVerification: "off",
 		},
 	}
@@ -143,7 +140,7 @@ func TestParse_ProxyJumpSimple(t *testing.T) {
 		Host:       "bastion.example.com",
 		Port:       22,
 		Username:   "alice", // no explicit user@ prefix -> falls back to the target's username
-		AuthMethod: "agent",
+		AuthMethod: "auto",
 	}
 	if *jump != want {
 		t.Fatalf("JumpHost = %#v, want %#v", *jump, want)
@@ -163,7 +160,7 @@ func TestParse_ProxyJumpWithUserAndPort(t *testing.T) {
 		Host:       "bastion.example.com",
 		Port:       2200,
 		Username:   "bob",
-		AuthMethod: "agent",
+		AuthMethod: "auto",
 	}
 	if *jump != want {
 		t.Fatalf("JumpHost = %#v, want %#v", *jump, want)
@@ -217,7 +214,7 @@ func TestParse_MatchLineResetsCurrentBlock(t *testing.T) {
 			Host:             "example.com",
 			Port:             22,
 			Username:         "defaultuser",
-			AuthMethod:       "agent",
+			AuthMethod:       "auto",
 			HostVerification: "off",
 		},
 	}
@@ -226,24 +223,18 @@ func TestParse_MatchLineResetsCurrentBlock(t *testing.T) {
 	}
 }
 
-func TestParse_HostWithNoAliasesLeftIsSkipped(t *testing.T) {
-	// "Host *" alone has no non-glob aliases, so the block is dropped
-	// entirely and its directives must not leak into anything after it.
+func TestParse_WildcardSuppliesDefaultsWithoutCreatingEntry(t *testing.T) {
 	config := "Host *\n  User global-default\nHost real\n  HostName real.example.com\n"
 
 	got := Parse(config, "defaultuser", "/home/defaultuser")
 
-	// "real" is a fresh Host block; it does NOT inherit "User global-default"
-	// because that directive was attached to the dropped "*" block's options,
-	// not to globalOptions (Host lines snapshot globalOptions, not any
-	// previous Host block's options).
 	want := []ImportedConnection{
 		{
 			DisplayName:      "real",
 			Host:             "real.example.com",
 			Port:             22,
-			Username:         "defaultuser",
-			AuthMethod:       "agent",
+			Username:         "global-default",
+			AuthMethod:       "auto",
 			HostVerification: "off",
 		},
 	}
@@ -356,5 +347,15 @@ func TestParseDirective(t *testing.T) {
 					tc.line, key, value, ok, tc.wantKey, tc.wantValue, tc.wantOK)
 			}
 		})
+	}
+}
+
+func TestParse_MatchingDefaultsAndFirstValue(t *testing.T) {
+	config := "Host prod-one\n User deploy\nHost prod-two\nHost prod-* !prod-two\n IdentityFile \"~/.ssh/prod key\"\nHost *\n User fallback\n Port 2200\nHost prod-one\n User ignored"
+	got := Parse(config, "local", "/home/local")
+	if len(got) != 2 || got[0].Username != "deploy" || got[0].Port != 2200 ||
+		got[0].PrivateKeyPath != filepath.Join("/home/local", ".ssh", "prod key") ||
+		got[1].Username != "fallback" || got[1].AuthMethod != "auto" {
+		t.Fatalf("unexpected matching defaults: %#v", got)
 	}
 }

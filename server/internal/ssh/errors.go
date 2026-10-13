@@ -48,10 +48,15 @@ func ClassifyConnectionError(err error) Diagnostic {
 	}
 	lower := strings.ToLower(message)
 
+	if strings.Contains(lower, "agent socket") {
+		return Diagnostic{Code: DiagnosticAuthenticationFailed, Message: "SSH agent unavailable", RecoveryHint: "Check SSH_AUTH_SOCK or select Auto or Tailscale SSH authentication.", Recoverable: true}
+	}
+
 	if strings.Contains(lower, "all configured authentication methods failed") ||
 		strings.Contains(lower, "permission denied") ||
 		strings.Contains(lower, "auth fail") ||
-		strings.Contains(lower, "authentication failed") {
+		strings.Contains(lower, "authentication failed") ||
+		strings.Contains(lower, "unable to authenticate") {
 		wrongPassword := strings.Contains(lower, "password")
 		if wrongPassword {
 			return Diagnostic{
@@ -83,7 +88,6 @@ func ClassifyConnectionError(err error) Diagnostic {
 
 	if strings.Contains(lower, "private key") ||
 		strings.Contains(lower, "passphrase") ||
-		strings.Contains(lower, "agent socket is required") ||
 		strings.Contains(lower, "cannot parse privatekey") {
 		return Diagnostic{
 			Code:         DiagnosticPrivateKey,

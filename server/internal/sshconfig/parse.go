@@ -13,13 +13,7 @@ import (
 	"strings"
 )
 
-// JumpHostInput mirrors the ConnectInput['jumpHost'] shape built by
-// parseProxyJump in ssh-config.ts. Note: the original always sets
-// authMethod to 'agent' and agentSocket to ” for a ProxyJump-derived jump
-// host (even though an empty agent socket combined with 'agent' auth is not
-// directly usable) — this looks like a quirk of the original rather than a
-// deliberate design, but this port mirrors it exactly rather than "fixing"
-// unspecified behavior.
+// JumpHostInput contains the single-hop ProxyJump connection.
 type JumpHostInput struct {
 	Host        string
 	Port        int
@@ -217,7 +211,7 @@ func parseProxyJump(value, username string) *JumpHostInput {
 		Host:        host,
 		Port:        parsePort(groups["port"]),
 		Username:    jumpUsername,
-		AuthMethod:  "agent",
+		AuthMethod:  "auto",
 		Password:    "",
 		AgentSocket: "",
 	}
@@ -270,9 +264,7 @@ func buildInput(alias string, options sshOptions, defaultUsername, homeDirectory
 
 	privateKeyPath := ""
 	if options.identityFile != "" {
-		if fields := strings.Fields(options.identityFile); len(fields) > 0 {
-			privateKeyPath = expandHome(fields[0], homeDirectory, host, username)
-		}
+		privateKeyPath = expandHome(options.identityFile, homeDirectory, host, username)
 	}
 
 	knownHostsPath := ""
@@ -282,7 +274,7 @@ func buildInput(alias string, options sshOptions, defaultUsername, homeDirectory
 		}
 	}
 
-	authMethod := "agent"
+	authMethod := "auto"
 	if privateKeyPath != "" {
 		authMethod = "privateKey"
 	}
@@ -308,104 +300,99 @@ func buildInput(alias string, options sshOptions, defaultUsername, homeDirectory
 	}
 }
 
-// Parse parses the text of an OpenSSH client config file into a list of
-// importable connections, one per unique Host alias (in first-seen order,
-// with a later block's directives overriding an earlier same-alias block's,
-// same as ssh-config.ts's Map-based dedup). defaultUsername is used for any
-// host with no explicit User directive; homeDirectory is used to expand "~"
-// in IdentityFile/UserKnownHostsFile paths and ssh_config's %d token.
-//
-// Mirrors parseSshConfig in ssh-config.ts. Recognized directives: Host,
-// HostName, User, Port, IdentityFile, ProxyJump, UserKnownHostsFile. A
-// "Match" line (unsupported) resets the current block to nil, so directives
-// until the next Host line are ignored. Directives before the first Host
-// line become defaults inherited by every subsequent Host block created
-// after them (a plain copy taken at the moment each Host line is parsed,
-// not a live reference) — later top-of-file directives do not retroactively
-// affect Host blocks already started. Any other directive is ignored.
-func Parse(configText, defaultUsername, homeDirectory string) []ImportedConnection {
-	globalOptions := sshOptions{}
-
-	type hostBlock struct {
-		aliases []string
-		options *sshOptions
+// matchesHost implements OpenSSH Host patterns (*, ? and negation).
+func matchesHost(alias string, patterns []string) bool {
+	matched := false
+	for _, pattern := range patterns {
+		negated := strings.HasPrefix(pattern, "!")
+		pattern = strings.TrimPrefix(pattern, "!")
+		expression := regexp.QuoteMeta(pattern)
+		expression = strings.ReplaceAll(expression, "\\*", ".*")
+		expression = strings.ReplaceAll(expression, "\\?", ".")
+		ok, _ := regexp.MatchString("(?i)^"+expression+"$", alias)
+		if ok {
+			if negated {
+				return false
+			}
+			matched = true
+		}
 	}
-	var hosts []hostBlock
-	current := &globalOptions
+	return matched
+}
 
+// Parse resolves all matching Host blocks in file order; the first value wins.
+// Pattern-only blocks supply defaults but do not create importable connections.
+// Match/Include and multi-hop ProxyJump are not supported by this text importer.
+func Parse(configText, defaultUsername, homeDirectory string) []ImportedConnection {
+	type hostBlock struct {
+		patterns []string
+		options  sshOptions
+	}
+	blocks := []*hostBlock{{patterns: []string{"*"}}}
+	current := blocks[0]
+	var aliases []string
+	seen := map[string]bool{}
 	for _, rawLine := range splitLines(configText) {
 		key, value, ok := parseDirective(stripComment(rawLine))
 		if !ok {
 			continue
 		}
-
 		if key == "match" {
 			current = nil
 			continue
 		}
-
 		if key == "host" {
-			aliases := filterAliases(strings.Fields(value))
-			if len(aliases) == 0 {
-				current = nil
-				continue
+			patterns := strings.Fields(value)
+			for _, alias := range filterAliases(patterns) {
+				if !seen[alias] {
+					seen[alias] = true
+					aliases = append(aliases, alias)
+				}
 			}
-			opts := globalOptions // snapshot at this point, not a live reference
-			hosts = append(hosts, hostBlock{aliases: aliases, options: &opts})
-			current = &opts
+			current = &hostBlock{patterns: patterns}
+			blocks = append(blocks, current)
 			continue
 		}
-
 		if current == nil {
 			continue
 		}
-
+		var target *string
 		switch key {
 		case "hostname":
-			if current.hostName == "" {
-				current.hostName = value
-			}
+			target = &current.options.hostName
 		case "user":
-			if current.user == "" {
-				current.user = value
-			}
+			target = &current.options.user
 		case "port":
-			if current.port == "" {
-				current.port = value
-			}
+			target = &current.options.port
 		case "identityfile":
-			if current.identityFile == "" {
-				current.identityFile = value
-			}
+			target = &current.options.identityFile
 		case "proxyjump":
-			if current.proxyJump == "" {
-				current.proxyJump = value
-			}
+			target = &current.options.proxyJump
 		case "userknownhostsfile":
-			if current.userKnownHostsFile == "" {
-				current.userKnownHostsFile = value
-			}
+			target = &current.options.userKnownHostsFile
+		}
+		if target != nil && *target == "" {
+			*target = value
 		}
 	}
-
-	order := make([]string, 0)
-	byAlias := make(map[string]ImportedConnection)
-	for _, block := range hosts {
-		for _, alias := range block.aliases {
-			input := buildInput(alias, *block.options, defaultUsername, homeDirectory)
-			if input == nil {
+	result := make([]ImportedConnection, 0, len(aliases))
+	for _, alias := range aliases {
+		options := sshOptions{}
+		for _, block := range blocks {
+			if !matchesHost(alias, block.patterns) {
 				continue
 			}
-			if _, exists := byAlias[alias]; !exists {
-				order = append(order, alias)
+			sources := []string{block.options.hostName, block.options.user, block.options.port, block.options.identityFile, block.options.proxyJump, block.options.userKnownHostsFile}
+			targets := []*string{&options.hostName, &options.user, &options.port, &options.identityFile, &options.proxyJump, &options.userKnownHostsFile}
+			for i, target := range targets {
+				if *target == "" {
+					*target = sources[i]
+				}
 			}
-			byAlias[alias] = *input
 		}
-	}
-
-	result := make([]ImportedConnection, 0, len(order))
-	for _, alias := range order {
-		result = append(result, byAlias[alias])
+		if input := buildInput(alias, options, defaultUsername, homeDirectory); input != nil {
+			result = append(result, *input)
+		}
 	}
 	return result
 }

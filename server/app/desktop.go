@@ -76,10 +76,10 @@ func (a *App) ImportSshConfig() (ImportResult, error) {
 		ids[v.ID] = true
 	}
 	for _, v := range sshconfig.Parse(string(data), username, home) {
-		input := ConnectInput{Host: v.Host, Port: v.Port, Username: v.Username, AuthMethod: v.AuthMethod, Password: v.Password, PrivateKeyPath: v.PrivateKeyPath, AgentSocket: os.Getenv("SSH_AUTH_SOCK"), HostVerification: v.HostVerification, KnownHostsPath: v.KnownHostsPath}
+		input := ConnectInput{Host: v.Host, Port: v.Port, Username: v.Username, AuthMethod: v.AuthMethod, Password: v.Password, PrivateKeyPath: v.PrivateKeyPath, AgentSocket: v.AgentSocket, HostVerification: v.HostVerification, KnownHostsPath: v.KnownHostsPath}
 		if v.JumpHost != nil {
 			j := v.JumpHost
-			input.JumpHost = &JumpHostInput{Host: j.Host, Port: j.Port, Username: j.Username, AuthMethod: j.AuthMethod, AgentSocket: os.Getenv("SSH_AUTH_SOCK")}
+			input.JumpHost = &JumpHostInput{Host: j.Host, Port: j.Port, Username: j.Username, AuthMethod: j.AuthMethod, AgentSocket: j.AgentSocket}
 		}
 		id := a.store.GetConnectionID(input.Host, input.Port, input.Username)
 		if ids[id] {

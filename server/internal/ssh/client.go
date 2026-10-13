@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 type AuthMethod string
 
 const (
+	AuthAuto       AuthMethod = "auto"
 	AuthPassword   AuthMethod = "password"
 	AuthPrivateKey AuthMethod = "privateKey"
 	AuthAgent      AuthMethod = "agent"
@@ -104,6 +106,46 @@ func buildClientConfig(input ConnectInput) (*ssh.ClientConfig, error) {
 	}
 
 	switch authMethod {
+	case AuthAuto:
+		config.Timeout = 120 * time.Second
+		var signers []ssh.Signer
+		socket := strings.TrimSpace(input.AgentSocket)
+		if socket == "" {
+			socket = os.Getenv("SSH_AUTH_SOCK")
+		}
+		if socket != "" {
+			// An absent/stale agent must not prevent trying local identities.
+			signers, _ = agentSigners(socket)
+		}
+		home, err := os.UserHomeDir()
+		if err == nil {
+			signers = append(signers, defaultIdentitySigners(home)...)
+		}
+		if len(signers) > 0 {
+			config.Auth = append(config.Auth, ssh.PublicKeys(signers...))
+		}
+		if input.Password != "" {
+			config.Auth = append(config.Auth, ssh.Password(input.Password))
+		}
+		// The SSH transport tries none first. Tailscale check mode uses
+		// keyboard-interactive and banners to deliver its verification URL.
+		config.Auth = append(config.Auth, ssh.KeyboardInteractive(func(user, instruction string, questions []string, echo []bool) ([]string, error) {
+			if input.OnAuthMessage != nil {
+				input.OnAuthMessage(instruction + "\n" + strings.Join(questions, "\n"))
+			}
+			answers := make([]string, len(questions))
+			for i := range answers {
+				answers[i] = input.Password
+			}
+			return answers, nil
+		}))
+		config.BannerCallback = func(message string) error {
+			if input.OnAuthMessage != nil {
+				input.OnAuthMessage(message)
+			}
+			return nil
+		}
+		return config, nil
 	case AuthTailscale:
 		config.Timeout = 120 * time.Second
 		// SSH tries the none method first; Tailscale uses identity/ACLs.
@@ -178,4 +220,21 @@ func jumpHostToConnectInput(jump JumpHostInput) ConnectInput {
 		AgentSocket:      jump.AgentSocket,
 		HostVerification: HostVerificationOff,
 	}
+}
+
+// defaultIdentitySigners reads conventional identities. Missing, invalid or
+// encrypted keys must not block trying later keys or Tailscale authentication.
+func defaultIdentitySigners(home string) []ssh.Signer {
+	var signers []ssh.Signer
+	for _, name := range []string{"id_rsa", "id_ecdsa", "id_ed25519"} {
+		key, err := os.ReadFile(filepath.Join(home, ".ssh", name))
+		if err != nil {
+			continue
+		}
+		signer, err := ssh.ParsePrivateKey(key)
+		if err == nil {
+			signers = append(signers, signer)
+		}
+	}
+	return signers
 }

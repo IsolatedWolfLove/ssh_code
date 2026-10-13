@@ -76,7 +76,7 @@ function isStoredJumpHost(value: unknown): value is StoredJumpHost {
     typeof value.host === 'string' &&
     isPort(value.port) &&
     typeof value.username === 'string' &&
-    (value.authMethod === 'password' || value.authMethod === 'privateKey' || value.authMethod === 'agent') &&
+    (value.authMethod === 'auto' || value.authMethod === 'password' || value.authMethod === 'privateKey' || value.authMethod === 'agent') &&
     typeof value.password === 'string' &&
     isOptionalSecretEncoding(value.passwordEncoding) &&
     (value.privateKeyPath === undefined || typeof value.privateKeyPath === 'string') &&
@@ -204,7 +204,7 @@ function isStoredSavedConnection(value: unknown): value is StoredSavedConnection
     Number.isFinite(value.port) &&
     typeof value.username === 'string' &&
     (value.authMethod === undefined ||
-      value.authMethod === 'password' ||
+      value.authMethod === 'auto' || value.authMethod === 'password' ||
       value.authMethod === 'privateKey' ||
       value.authMethod === 'agent' ||
       value.authMethod === 'tailscale') &&
@@ -576,7 +576,7 @@ export class SavedConnectionStore {
     const host = input.host.trim();
     const username = input.username.trim();
     const authMethod = input.authMethod ?? 'password';
-    const protectedPassword = this.protectOptionalSecret(authMethod === 'password' ? input.password : '');
+    const protectedPassword = this.protectOptionalSecret((authMethod === 'password' || authMethod === 'auto') ? input.password : '');
     const protectedPassphrase = this.protectOptionalSecret(authMethod === 'privateKey' ? input.passphrase ?? '' : '');
 
     const workspacePaths = getWorkspacePaths(previousConnection ?? { workspacePaths: [] });
@@ -593,7 +593,7 @@ export class SavedConnectionStore {
       privateKeyPath: authMethod === 'privateKey' ? input.privateKeyPath?.trim() ?? '' : '',
       passphrase: protectedPassphrase.value,
       passphraseEncoding: protectedPassphrase.encoding,
-      agentSocket: authMethod === 'agent' ? input.agentSocket?.trim() ?? '' : '',
+      agentSocket: (authMethod === 'agent' || authMethod === 'auto') ? input.agentSocket?.trim() ?? '' : '',
       hostVerification: input.hostVerification ?? 'off',
       knownHostsPath: input.knownHostsPath?.trim() ?? '',
       jumpHost: this.createStoredJumpHost(input.jumpHost),
@@ -615,7 +615,7 @@ export class SavedConnectionStore {
       return undefined;
     }
 
-    const password = this.protectOptionalSecret(input.authMethod === 'password' ? input.password : '');
+    const password = this.protectOptionalSecret((input.authMethod === 'password' || input.authMethod === 'auto') ? input.password : '');
     const passphrase = this.protectOptionalSecret(input.authMethod === 'privateKey' ? input.passphrase ?? '' : '');
     return {
       host,
@@ -627,7 +627,7 @@ export class SavedConnectionStore {
       privateKeyPath: input.authMethod === 'privateKey' ? input.privateKeyPath?.trim() ?? '' : '',
       passphrase: passphrase.value,
       passphraseEncoding: passphrase.encoding,
-      agentSocket: input.authMethod === 'agent' ? input.agentSocket?.trim() ?? '' : '',
+      agentSocket: (input.authMethod === 'agent' || input.authMethod === 'auto') ? input.agentSocket?.trim() ?? '' : '',
     };
   }
 

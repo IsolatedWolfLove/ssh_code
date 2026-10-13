@@ -11,6 +11,9 @@ func TestClassifyConnectionError(t *testing.T) {
 		err  error
 		want DiagnosticCode
 	}{
+		{"missing agent", errors.New("agent socket is required"), DiagnosticAuthenticationFailed},
+		{"unavailable agent", errors.New("unable to connect to agent socket: no such file"), DiagnosticAuthenticationFailed},
+		{"Go auth failure", errors.New("ssh: unable to authenticate, attempted methods [none publickey], no supported methods remain"), DiagnosticAuthenticationFailed},
 		{"wrong password", errors.New("All configured authentication methods failed with password"), DiagnosticWrongPassword},
 		{"generic auth failure", errors.New("ssh: handshake failed: authentication failed"), DiagnosticAuthenticationFailed},
 		{"permission denied", errors.New("Permission denied (publickey)"), DiagnosticAuthenticationFailed},

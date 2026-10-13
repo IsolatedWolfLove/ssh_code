@@ -389,7 +389,7 @@ func (s *Store) createStoredConnection(input ConnectInput, previous *StoredConne
 	username := strings.TrimSpace(input.Username)
 	authMethod := orDefault(input.AuthMethod, "password")
 
-	passwordValue, passwordEncoding, err := s.protectOptionalSecret(onlyIf(authMethod == "password", input.Password))
+	passwordValue, passwordEncoding, err := s.protectOptionalSecret(onlyIf(authMethod == "password" || authMethod == "auto", input.Password))
 	if err != nil {
 		return StoredConnection{}, err
 	}
@@ -431,7 +431,7 @@ func (s *Store) createStoredConnection(input ConnectInput, previous *StoredConne
 		PrivateKeyPath:     onlyIf(authMethod == "privateKey", strings.TrimSpace(input.PrivateKeyPath)),
 		Passphrase:         passphraseValue,
 		PassphraseEncoding: passphraseEncoding,
-		AgentSocket:        onlyIf(authMethod == "agent", strings.TrimSpace(input.AgentSocket)),
+		AgentSocket:        onlyIf(authMethod == "agent" || authMethod == "auto", strings.TrimSpace(input.AgentSocket)),
 		HostVerification:   orDefault(input.HostVerification, "off"),
 		KnownHostsPath:     strings.TrimSpace(input.KnownHostsPath),
 		JumpHost:           jumpHost,
@@ -453,7 +453,7 @@ func (s *Store) createStoredJumpHost(input *JumpHostInput) (*StoredJumpHost, err
 		return nil, nil
 	}
 
-	passwordValue, passwordEncoding, err := s.protectOptionalSecret(onlyIf(input.AuthMethod == "password", input.Password))
+	passwordValue, passwordEncoding, err := s.protectOptionalSecret(onlyIf(input.AuthMethod == "password" || input.AuthMethod == "auto", input.Password))
 	if err != nil {
 		return nil, err
 	}
@@ -472,7 +472,7 @@ func (s *Store) createStoredJumpHost(input *JumpHostInput) (*StoredJumpHost, err
 		PrivateKeyPath:     onlyIf(input.AuthMethod == "privateKey", strings.TrimSpace(input.PrivateKeyPath)),
 		Passphrase:         passphraseValue,
 		PassphraseEncoding: passphraseEncoding,
-		AgentSocket:        onlyIf(input.AuthMethod == "agent", strings.TrimSpace(input.AgentSocket)),
+		AgentSocket:        onlyIf(input.AuthMethod == "agent" || input.AuthMethod == "auto", strings.TrimSpace(input.AgentSocket)),
 	}, nil
 }
 

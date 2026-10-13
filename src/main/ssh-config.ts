@@ -40,38 +40,63 @@ function parseProxyJump(value: string | undefined, username: string): ConnectInp
   if (!value || value.includes(',') || value.toLowerCase() === 'none') return undefined;
   const match = /^(?:(?<user>[^@:\s]+)@)?(?<host>\[[^\]]+\]|[^:\s]+)(?::(?<port>\d+))?$/.exec(value);
   if (!match?.groups?.host) return undefined;
-  return { host: match.groups.host.replace(/^\[|\]$/g, ''), port: parsePort(match.groups.port), username: match.groups.user ?? username, authMethod: 'agent', password: '', agentSocket: '' };
+  return { host: match.groups.host.replace(/^\[|\]$/g, ''), port: parsePort(match.groups.port), username: match.groups.user ?? username, authMethod: 'auto', password: '', agentSocket: '' };
 }
 
 function buildInput(alias: string, options: SshOptions, defaultUsername: string, homeDirectory: string): ImportedSshConnection | null {
   const host = (options.hostName ?? alias).trim();
   const username = (options.user ?? defaultUsername).trim();
   if (host === '' || username === '') return null;
-  const privateKeyPath = options.identityFile ? expandHome(options.identityFile.split(/\s+/)[0], homeDirectory, host, username) : '';
+  const privateKeyPath = options.identityFile ? expandHome(options.identityFile, homeDirectory, host, username) : '';
   const knownHostsPath = options.userKnownHostsFile ? expandHome(options.userKnownHostsFile.split(/\s+/)[0], homeDirectory, host, username) : '';
-  return { displayName: alias, host, port: parsePort(options.port), username, authMethod: privateKeyPath === '' ? 'agent' : 'privateKey', password: '', privateKeyPath, passphrase: '', agentSocket: '', hostVerification: knownHostsPath === '' ? 'off' : 'knownHosts', knownHostsPath, jumpHost: parseProxyJump(options.proxyJump, username) };
+  return { displayName: alias, host, port: parsePort(options.port), username, authMethod: privateKeyPath === '' ? 'auto' : 'privateKey', password: '', privateKeyPath, passphrase: '', agentSocket: '', hostVerification: knownHostsPath === '' ? 'off' : 'knownHosts', knownHostsPath, jumpHost: parseProxyJump(options.proxyJump, username) };
+}
+
+function matchesHost(alias: string, patterns: string[]): boolean {
+  let matched = false;
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith('!');
+    const glob = negated ? pattern.slice(1) : pattern;
+    const expression = glob.split('').map((character) => character === '*' ? '.*' : character === '?' ? '.' : character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('');
+    if (new RegExp('^' + expression + '$', 'i').test(alias)) {
+      if (negated) return false;
+      matched = true;
+    }
+  }
+  return matched;
 }
 
 export function parseSshConfig(config: string, defaultUsername: string, homeDirectory: string): ImportedSshConnection[] {
-  const globalOptions: SshOptions = {};
-  const hosts: Array<{ aliases: string[]; options: SshOptions }> = [];
-  let current: SshOptions | null = globalOptions;
+  const blocks: Array<{ patterns: string[]; options: SshOptions }> = [{ patterns: ['*'], options: {} }];
+  const aliases = new Set<string>();
+  let current: SshOptions | null = blocks[0].options;
   for (const rawLine of config.split(/\r?\n/)) {
     const directive = parseDirective(stripComment(rawLine));
     if (!directive) continue;
     const [key, value] = directive;
     if (key === 'match') { current = null; continue; }
     if (key === 'host') {
-      const aliases = value.split(/\s+/).filter((alias) => !/[*!?]/.test(alias));
-      current = aliases.length > 0 ? { ...globalOptions } : null;
-      if (current) hosts.push({ aliases, options: current });
+      const patterns = value.split(/\s+/);
+      for (const alias of patterns) if (!/[*!?]/.test(alias)) aliases.add(alias);
+      current = {};
+      blocks.push({ patterns, options: current });
       continue;
     }
     if (!current || !['hostname', 'user', 'port', 'identityfile', 'proxyjump', 'userknownhostsfile'].includes(key)) continue;
     const optionKey = ({ hostname: 'hostName', user: 'user', port: 'port', identityfile: 'identityFile', proxyjump: 'proxyJump', userknownhostsfile: 'userKnownHostsFile' } as Record<string, keyof SshOptions>)[key];
     if (current[optionKey] === undefined) current[optionKey] = value;
   }
-  const imported = new Map<string, ImportedSshConnection>();
-  for (const entry of hosts) for (const alias of entry.aliases) { const input = buildInput(alias, entry.options, defaultUsername, homeDirectory); if (input) imported.set(alias, input); }
-  return [...imported.values()];
+  const imported: ImportedSshConnection[] = [];
+  for (const alias of aliases) {
+    const options: SshOptions = {};
+    for (const block of blocks) {
+      if (!matchesHost(alias, block.patterns)) continue;
+      for (const key of Object.keys(block.options) as Array<keyof SshOptions>) {
+        if (options[key] === undefined) options[key] = block.options[key];
+      }
+    }
+    const input = buildInput(alias, options, defaultUsername, homeDirectory);
+    if (input) imported.push(input);
+  }
+  return imported;
 }

@@ -1,5 +1,5 @@
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
-export type AuthMethod = 'password' | 'privateKey' | 'agent' | 'tailscale';
+export type AuthMethod = 'auto' | 'password' | 'privateKey' | 'agent' | 'tailscale';
 export type HostVerificationMode = 'knownHosts' | 'off';
 export type RemoteFileSystemState = 'idle' | 'loading' | 'ready' | 'error';
 export type ConnectionStateReason = 'manual' | 'remote' | 'connectFailed';

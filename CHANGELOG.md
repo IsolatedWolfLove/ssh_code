@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.4
+
+- Bind transfers and retries to their original SSH session, retain conflict choices, and verify partial files before resuming.
+- Protect existing files during creation and rename. Preserve permissions on save and compare remote changes before overwriting.
+- Prompt before closing unsaved edits and add a read-only tail preview for large logs.
+- Make search cancellable, handle empty results, and correct match positions for Unicode text.
+- Keep separate profiles for different authentication methods and protect connection settings with file locking and backups.
+- Load Monaco on demand and add browser regression tests for editing, search and connection changes.
+
 ## 1.1.0
 
 - Make Recent Clients use Tailscale SSH when Tailscale authentication is selected, and show each saved connection's authentication method.

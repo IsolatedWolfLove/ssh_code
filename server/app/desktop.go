@@ -71,9 +71,10 @@ func (a *App) ImportSshConfig() (ImportResult, error) {
 	if e != nil {
 		return result, e
 	}
-	ids := map[string]bool{}
+	type profile struct{ endpoint, method string }
+	ids := map[profile]bool{}
 	for _, v := range existing {
-		ids[v.ID] = true
+		ids[profile{a.store.GetConnectionID(v.Host, v.Port, v.Username), v.AuthMethod}] = true
 	}
 	for _, v := range sshconfig.Parse(string(data), username, home) {
 		input := ConnectInput{Host: v.Host, Port: v.Port, Username: v.Username, AuthMethod: v.AuthMethod, Password: v.Password, PrivateKeyPath: v.PrivateKeyPath, AgentSocket: v.AgentSocket, HostVerification: v.HostVerification, KnownHostsPath: v.KnownHostsPath}
@@ -81,7 +82,7 @@ func (a *App) ImportSshConfig() (ImportResult, error) {
 			j := v.JumpHost
 			input.JumpHost = &JumpHostInput{Host: j.Host, Port: j.Port, Username: j.Username, AuthMethod: j.AuthMethod, AgentSocket: j.AgentSocket}
 		}
-		id := a.store.GetConnectionID(input.Host, input.Port, input.Username)
+		id := profile{a.store.GetConnectionID(input.Host, input.Port, input.Username), input.AuthMethod}
 		if ids[id] {
 			result.Skipped++
 			continue
@@ -132,6 +133,13 @@ func (a *App) ListTailscaleHosts() ([]TailscaleHost, error) {
 	if e = json.Unmarshal(data, &status); e != nil {
 		return nil, e
 	}
+	username := ""
+	if u, e := user.Current(); e == nil {
+		username = u.Username
+		if i := strings.LastIndex(username, "\\"); i >= 0 {
+			username = username[i+1:]
+		}
+	}
 	out := make([]TailscaleHost, 0, len(status.Peer))
 	for key, p := range status.Peer {
 		ip := ""
@@ -146,8 +154,26 @@ func (a *App) ListTailscaleHosts() ([]TailscaleHost, error) {
 		if id == "" {
 			id = key
 		}
-		out = append(out, TailscaleHost{ID: id, Host: host, DisplayName: p.HostName, DNSName: p.DNSName, IP: ip, OS: p.OS, Online: p.Online, Active: p.Active})
+		out = append(out, TailscaleHost{ID: id, Host: host, SSHUser: username, DisplayName: p.HostName, DNSName: p.DNSName, IP: ip, OS: p.OS, Online: p.Online, Active: p.Active})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].DisplayName < out[j].DisplayName })
 	return out, nil
+}
+
+// BeforeClose keeps the WebView alive while the editor asks whether to save.
+func (a *App) BeforeClose(context.Context) bool {
+	if !a.unsaved.Load() {
+		return false
+	}
+	a.emit("window:close-request", true)
+	return true
+}
+
+func (a *App) SetUnsavedChanges(dirty bool) {
+	a.unsaved.Store(dirty)
+}
+
+func (a *App) ConfirmWindowClose() {
+	a.unsaved.Store(false)
+	runtime.Quit(a.ctx)
 }

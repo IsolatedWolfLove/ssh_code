@@ -45,7 +45,7 @@ func GenerateOrLoadKey(dir string) ([]byte, error) {
 		return nil, fmt.Errorf("unable to generate store key: %w", err)
 	}
 
-	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
+	if err := atomicWrite(keyPath, key); err != nil {
 		return nil, fmt.Errorf("unable to persist store key: %w", err)
 	}
 

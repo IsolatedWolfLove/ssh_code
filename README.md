@@ -12,10 +12,11 @@ SSH Studio is a desktop SSH workspace for working on remote machines without bou
 - Save recent connections with editable names and remembered remote workspaces.
 - Browse remote folders over SFTP, then open any folder as the active workspace.
 - Create, rename, delete, upload, and download remote files or folders.
-- Transfer large files with a live progress bar (percent, throughput, ETA), a cancel button, and automatic byte-level resume: an interrupted upload or download picks up from where it stopped instead of restarting, using a temporary `.sshstudio-part` file that is swapped into place only once complete.
+- Resume interrupted transfers after comparing the existing `.sshstudio-part` bytes with the source. A mismatch restarts the transfer. Retries keep the chosen conflict policy and expire on disconnect.
 - Edit remote files in Monaco with tabs, language detection, dirty-state markers, manual save, and autosave.
 - Use remote TypeScript/JavaScript completion, hover, diagnostics, and go-to-definition when a language server is installed in the workspace or remote PATH.
-- Save files through a temporary-file write plus remote rename/fallback replacement path.
+- Saves preserve file permissions. When the remote content changes, autosave pauses for a side-by-side comparison. Open a symlink’s target directly to edit it.
+- Edit UTF-8 text up to 8 MiB. For larger `.log`, `.out`, `.txt`, `.err` and `.jsonl` files, preview the last 128 KiB in a read-only tab.
 - Search the workspace with remote `rg` when available, then fall back to SFTP scanning.
 - Run multiple xterm.js terminals, including tabs and split terminal views.
 - Keep long jobs alive across disconnects by running terminals inside remote tmux (or screen) sessions, and re-attach to sessions that are still running.
@@ -90,11 +91,13 @@ Installers are written to `release/`. Package on the target OS: Linux creates de
 
 Connections are stored under `ssh-studio` in the system configuration directory. Passwords and passphrases use AES-GCM with a local `store.key` (Unix mode 0600). First launch attempts to import legacy Electron connections; passwords encrypted by Electron `safeStorage` must be entered again. Quick commands remain in renderer `localStorage`; legacy Electron renderer preferences are not automatically migrated.
 
+A host, port and username can have separate profiles for each authentication method. Windows coordinate changes with a file lock. The previous configuration is stored in `saved-connections.json.bak`. If the file is damaged, close all windows, preserve the damaged file, and restore `saved-connections.json` from a known-good backup. Keep the original `store.key`.
+
 Host verification can use a `known_hosts` file. Turning host verification off is useful for disposable development hosts, but it removes SSH host identity checks.
 
 ## Search Behavior
 
-SSH Studio first tries to run `rg` on the remote host for fast JSON search output. If ripgrep is unavailable or does not support the required output, the app scans files over SFTP instead. Result counts are capped to keep the UI responsive.
+Workspace search streams remote `rg` results and falls back to scanning files. The default cap is 200 matches. Files larger than 8 MiB are skipped. Closing the dialog cancels the active search.
 
 ## Project Layout
 

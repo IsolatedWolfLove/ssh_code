@@ -7,12 +7,10 @@ package sftp
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"sort"
 	"strings"
-	"time"
 )
 
 // EntryKind mirrors contracts.ts's RemoteDirectoryEntry.kind union.
@@ -76,74 +74,11 @@ func ReadDir(client FileSystem, remotePath string) ([]DirectoryEntry, error) {
 	return entries, nil
 }
 
-// ReadFile mirrors readFile in ssh-session.ts's SFTP path: reads the whole
-// file as UTF-8 text.
-func ReadFile(client FileSystem, remotePath string) (string, error) {
-	f, err := client.Open(remotePath)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-func buildTemporaryPath(remotePath string) string {
-	dir := path.Dir(remotePath)
-	base := path.Base(remotePath)
-	return path.Join(dir, fmt.Sprintf(".%s.tmp-%d", base, time.Now().UnixMilli()))
-}
-
-func writeRemoteFile(client FileSystem, remotePath string, content string) error {
-	f, err := client.Create(remotePath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	if _, err := f.Write([]byte(content)); err != nil {
-		return err
-	}
-	return f.Close()
-}
-
-func unlinkIfExists(client FileSystem, remotePath string) error {
-	if _, err := client.Stat(remotePath); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		// Some servers return a generic error rather than ENOENT; treat stat
-		// failure as "nothing to remove" only when it's clearly not-found-like.
-		if strings.Contains(strings.ToLower(err.Error()), "no such file") {
-			return nil
-		}
-		return nil //nolint:nilerr // mirrors unlinkIfExists's exists-check-first semantics: a stat failure means there is nothing to unlink
-	}
-	return client.Remove(remotePath)
-}
-
-// WriteFileAtomic mirrors writeFileAtomic in ssh-session.ts: writes to a
-// sibling temp path, then attempts an atomic rename into place (falling back
-// to remove-then-rename, then a direct write, if the atomic rename fails —
-// e.g. on servers without the OpenSSH rename extension).
-func WriteFileAtomic(client FileSystem, remotePath string, content string) error {
-	temporaryPath := buildTemporaryPath(remotePath)
-	if err := writeRemoteFile(client, temporaryPath, content); err != nil {
-		_ = client.Remove(temporaryPath)
-		return err
-	}
-	return PublishFile(client, temporaryPath, remotePath)
-}
-
 // PublishFile preserves the old destination if the server cannot atomically
 // replace it. A backup supports rollback on servers without posix-rename.
 func PublishFile(client FileSystem, temporaryPath, remotePath string) error {
-	if info, e := client.Stat(remotePath); e == nil && info.IsDir() {
-		return fmt.Errorf("cannot replace a directory with a file: %s", remotePath)
+	if info, e := client.Lstat(remotePath); e == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("cannot replace a link or non-regular file: %s", remotePath)
 	} else if e != nil && !os.IsNotExist(e) {
 		return e
 	}
@@ -186,24 +121,37 @@ func CreateEntry(client FileSystem, parentPath, name string, kind EntryKind) (Di
 		return DirectoryEntry{Name: name, Path: targetPath, Kind: KindDirectory}, nil
 	}
 
-	if err := writeRemoteFile(client, targetPath, ""); err != nil {
+	f, err := client.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL)
+	if err != nil {
+		return DirectoryEntry{}, err
+	}
+	if err := f.Close(); err != nil {
 		return DirectoryEntry{}, err
 	}
 	return DirectoryEntry{Name: name, Path: targetPath, Kind: KindFile, Size: 0, HasSize: true}, nil
 }
 
 // RenameEntry mirrors renameEntry in ssh-session.ts: renames path to
-// dirname(path)/nextName, preferring the atomic OpenSSH rename extension.
+// dirname(path)/nextName, refusing to replace an existing entry.
 func RenameEntry(client FileSystem, remotePath, nextName string) (DirectoryEntry, error) {
 	if nextName == "" || nextName == "." || nextName == ".." || strings.ContainsAny(nextName, "/\\\x00") {
 		return DirectoryEntry{}, fmt.Errorf("invalid entry name")
 	}
 	targetPath := path.Join(path.Dir(remotePath), nextName)
 
-	if err := client.PosixRename(remotePath, targetPath); err != nil {
-		if err := client.Rename(remotePath, targetPath); err != nil {
-			return DirectoryEntry{}, err
-		}
+	unlock, err := lockDestination("remote", targetPath)
+	if err != nil {
+		return DirectoryEntry{}, err
+	}
+	defer unlock()
+	if _, err := client.Lstat(targetPath); err == nil {
+		return DirectoryEntry{}, fmt.Errorf("%s already exists", targetPath)
+	} else if !os.IsNotExist(err) {
+		return DirectoryEntry{}, err
+	}
+	// Standard SFTP rename refuses an existing target. posix-rename replaces it.
+	if err := client.Rename(remotePath, targetPath); err != nil {
+		return DirectoryEntry{}, err
 	}
 
 	info, err := client.Stat(targetPath)
@@ -227,6 +175,10 @@ func RenameEntry(client FileSystem, remotePath, nextName string) (DirectoryEntry
 // a file or directory (including in-flight `.part` files, which the normal
 // listing hides but which still make a directory non-empty).
 func DeleteEntry(client FileSystem, remotePath string) error {
+	switch path.Clean(remotePath) {
+	case "/", ".", "..":
+		return fmt.Errorf("refusing to delete a root or working directory")
+	}
 	info, err := client.Lstat(remotePath)
 	if err != nil {
 		return err
@@ -244,6 +196,9 @@ func DeleteEntry(client FileSystem, remotePath string) error {
 		name := child.Name()
 		if name == "." || name == ".." {
 			continue
+		}
+		if name == "" || strings.Contains(name, "/") {
+			return fmt.Errorf("invalid directory entry name: %q", name)
 		}
 		if err := DeleteEntry(client, path.Join(remotePath, name)); err != nil {
 			return err

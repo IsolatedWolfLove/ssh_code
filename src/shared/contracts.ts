@@ -37,6 +37,7 @@ export interface ConnectInput {
 }
 
 export interface ConnectResult {
+  saveWarning?: string;
   connectionId: string;
   homeDir?: string;
   filesystemState: RemoteFileSystemState;
@@ -92,16 +93,21 @@ export interface RemoteDirectoryEntry {
 }
 
 export interface RemoteFilePayload {
+  tailPreview?: boolean;
+  revision?: string;
   path: string;
   content: string;
 }
 
 export interface SaveRemoteFileInput {
+  expectedRevision?: string;
   path: string;
   content: string;
 }
 
 export interface SaveRemoteFileResult {
+  revision?: string;
+  conflict?: RemoteFilePayload;
   path: string;
   savedAt: string;
 }
@@ -133,6 +139,7 @@ export interface FileConflictItem {
 }
 
 export interface FileOperationEvent {
+  connectionId?: string;
   operationId: string;
   kind: FileOperationKind;
   status: FileOperationStatus;
@@ -189,6 +196,7 @@ export type FileOperationResult =
     };
 
 export interface SearchRemoteFilesInput {
+  operationId?: string;
   rootPath: string;
   query: string;
   caseSensitive: boolean;

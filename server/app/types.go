@@ -35,6 +35,7 @@ type ConnectInput struct {
 
 // ConnectResult mirrors contracts.ts's ConnectResult.
 type ConnectResult struct {
+	SaveWarning       string `json:"saveWarning,omitempty"`
 	ConnectionID      string `json:"connectionId"`
 	HomeDir           string `json:"homeDir,omitempty"`
 	FilesystemState   string `json:"filesystemState"`
@@ -67,20 +68,25 @@ type RemoteDirectoryEntry struct {
 
 // RemoteFilePayload mirrors contracts.ts's RemoteFilePayload.
 type RemoteFilePayload struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	TailPreview bool   `json:"tailPreview,omitempty"`
+	Revision    string `json:"revision"`
+	Path        string `json:"path"`
+	Content     string `json:"content"`
 }
 
 // SaveRemoteFileInput mirrors contracts.ts's SaveRemoteFileInput.
 type SaveRemoteFileInput struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	ExpectedRevision string `json:"expectedRevision,omitempty"`
+	Path             string `json:"path"`
+	Content          string `json:"content"`
 }
 
 // SaveRemoteFileResult mirrors contracts.ts's SaveRemoteFileResult.
 type SaveRemoteFileResult struct {
-	Path    string `json:"path"`
-	SavedAt string `json:"savedAt"`
+	Revision string             `json:"revision"`
+	Conflict *RemoteFilePayload `json:"conflict,omitempty"`
+	Path     string             `json:"path"`
+	SavedAt  string             `json:"savedAt"`
 }
 
 // CreateRemoteEntryInput mirrors contracts.ts's CreateRemoteEntryInput.
@@ -136,6 +142,7 @@ type FileOperationResult struct {
 
 // FileOperationEvent mirrors contracts.ts's FileOperationEvent.
 type FileOperationEvent struct {
+	ConnectionID     string   `json:"connectionId"`
 	OperationID      string   `json:"operationId"`
 	Kind             string   `json:"kind"`
 	Status           string   `json:"status"`

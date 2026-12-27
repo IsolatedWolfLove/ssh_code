@@ -1,9 +1,10 @@
 package sftp
 
 import (
-	pkgsftp "github.com/pkg/sftp"
 	"io"
 	"os"
+
+	pkgsftp "github.com/pkg/sftp"
 )
 
 // FileSystem allows the same conflict, resume and search logic over SFTP or
@@ -18,7 +19,7 @@ type File interface {
 type FileSystem interface {
 	Open(string) (File, error)
 	OpenFile(string, int) (File, error)
-	Create(string) (File, error)
+	Chmod(string, os.FileMode) error
 	Stat(string) (os.FileInfo, error)
 	Lstat(string) (os.FileInfo, error)
 	ReadDir(string) ([]os.FileInfo, error)
@@ -33,4 +34,3 @@ type Client struct{ *pkgsftp.Client }
 
 func (c *Client) Open(p string) (File, error)                { return c.Client.Open(p) }
 func (c *Client) OpenFile(p string, flags int) (File, error) { return c.Client.OpenFile(p, flags) }
-func (c *Client) Create(p string) (File, error)              { return c.Client.Create(p) }

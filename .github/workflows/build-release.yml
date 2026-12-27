@@ -59,6 +59,11 @@ jobs:
           node scripts/check-version.mjs
           npm run typecheck
           npm test -- --maxWorkers=1
+      - name: Exercise the Wails renderer in Chrome
+        if: runner.os == 'Linux'
+        run: |
+          npm run build:wails-frontend
+          node scripts/smoke-renderer.mjs
       - name: Verify and test Go modules
         working-directory: server
         run: |

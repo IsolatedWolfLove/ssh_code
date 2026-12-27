@@ -82,6 +82,7 @@ import {
   parseSupportProbe,
 } from './persistent-shell';
 import { quoteForShell } from './shell';
+import { childPath, RemoteFiles } from './remote-files';
 import { PART_SUFFIX, RateEstimator, resolveResumeOffset, toPartPath } from './transfer';
 
 const DIRECTORY_MASK = 0o040000;
@@ -859,89 +860,47 @@ export class SshSessionManager {
     return this.languageServers.requestFeature(input);
   }
 
+  private remoteFiles(sftp = this.sftp) {
+    const session = this.connectionId;
+    const check = () => {
+      if (session !== this.connectionId) throw new Error('This SSH session has ended');
+    };
+    return new RemoteFiles(sftp, {
+      run: async command => {
+        check();
+        return this.execRemoteCommand(command);
+      },
+      read: path => {
+        check();
+        return this.createRemoteReadStreamWithShell(path);
+      },
+      create: async (path, content) => {
+        check();
+        await this.writeRemoteStreamWithShell(path, Readable.from([content]), true);
+      },
+    });
+  }
+
   async readFile(remotePath: string): Promise<RemoteFilePayload> {
-    const releaseForeground = this.idleTransfers.governor.beginForeground();
+    const release = this.idleTransfers.governor.beginForeground();
     try {
-      if (!this.sftp) {
-        const { stdout, stderr, exitCode } = await this.execRemoteCommand(`cat ${quoteForShell(remotePath)}`);
-        if (exitCode !== 0) {
-          throw new Error(stderr.trim() || `Unable to read ${remotePath}`);
-        }
-
-        return {
-          path: remotePath,
-          content: stdout,
-        };
-      }
-
-      const sftp = this.requireSftp();
-
-      const content = await new Promise<string>((resolve, reject) => {
-        const stream = sftp.createReadStream(remotePath, { encoding: 'utf8' });
-        let buffer = '';
-
-        stream.on('data', (chunk: string) => {
-          buffer += chunk;
-        });
-        stream.on('error', reject);
-        stream.on('end', () => resolve(buffer));
-      });
-
-      return {
-        path: remotePath,
-        content,
-      };
+      return await this.remoteFiles().read(remotePath);
     } finally {
-      releaseForeground();
+      release();
     }
   }
 
   async writeFileAtomic(input: SaveRemoteFileInput): Promise<SaveRemoteFileResult> {
-    const releaseForeground = this.idleTransfers.governor.beginForeground();
+    const release = this.idleTransfers.governor.beginForeground();
     try {
-    const temporaryPath = this.buildTemporaryPath(input.path);
-
-    try {
-      await this.writeRemoteFile(temporaryPath, input.content);
-
-      try {
-        await this.openSshRename(temporaryPath, input.path);
-      } catch (renameError) {
-        try {
-          await this.unlinkIfExists(input.path);
-          await this.renamePath(temporaryPath, input.path);
-        } catch (fallbackError) {
-          try {
-            await this.writeRemoteFile(input.path, input.content);
-            await this.unlinkIfExists(temporaryPath);
-          } catch (directWriteError) {
-            throw new Error(
-              `${getErrorMessage(renameError, 'rename failed')}; ${getErrorMessage(
-                fallbackError,
-                'replace failed',
-              )}; ${getErrorMessage(directWriteError, 'direct write failed')}`,
-            );
-          }
-        }
-      }
-
-      return {
-        path: input.path,
-        savedAt: new Date().toISOString(),
-      };
-    } catch (error) {
-      await this.unlinkIfExists(temporaryPath).catch(() => {
-        // ponytail: temp-file cleanup is best-effort after the write already failed.
-      });
-      throw new Error(getErrorMessage(error, `Unable to save ${input.path}`));
-    }
+      return await this.remoteFiles().save(input);
     } finally {
-      releaseForeground();
+      release();
     }
   }
 
   async createEntry(input: CreateRemoteEntryInput): Promise<RemoteDirectoryEntry> {
-    const targetPath = path.posix.join(input.parentPath, input.name);
+    const targetPath = childPath(input.parentPath, input.name);
 
     if (input.kind === 'directory') {
       if (this.sftp) {
@@ -972,7 +931,7 @@ export class SshSessionManager {
       };
     }
 
-    await this.writeRemoteFile(targetPath, '');
+    await this.remoteFiles().create(targetPath);
     this.invalidateDirectoryCache(input.parentPath);
 
     return {
@@ -984,13 +943,8 @@ export class SshSessionManager {
   }
 
   async renameEntry(input: RenameRemoteEntryInput): Promise<RemoteDirectoryEntry> {
-    const targetPath = path.posix.join(path.posix.dirname(input.path), input.nextName);
-
-    try {
-      await this.openSshRename(input.path, targetPath);
-    } catch {
-      await this.renamePath(input.path, targetPath);
-    }
+    const targetPath = childPath(path.posix.dirname(input.path), input.nextName);
+    await this.remoteFiles().rename(input.path, targetPath);
 
     this.invalidateDirectoryCache(path.posix.dirname(input.path));
     this.invalidateDirectoryCache(input.path);
@@ -2619,9 +2573,12 @@ export class SshSessionManager {
     });
   }
 
-  private async writeRemoteStreamWithShell(remotePath: string, input: NodeJS.ReadableStream): Promise<void> {
+  private async writeRemoteStreamWithShell(remotePath: string, input: NodeJS.ReadableStream, exclusive = false): Promise<void> {
     const client = this.requireInteractiveClient();
-    const command = `cat > ${quoteForShell(remotePath)}`;
+    const target = quoteForShell(remotePath);
+    const command = exclusive
+      ? `umask 077; set -C; [ ! -e ${target} ] && [ ! -L ${target} ] && cat > ${target}`
+      : `cat > ${target}`;
 
     await new Promise<void>((resolve, reject) => {
       client.exec(command, (error, stream) => {
@@ -2761,7 +2718,7 @@ export class SshSessionManager {
     }
 
     if (authMethod === 'agent') {
-      const agentSocket = input.agentSocket?.trim() || process.env.SSH_AUTH_SOCK || '';
+      const agentSocket = input.agentSocket?.trim() || process.env.SSH_AUTH_SOCK?.trim() || '';
       if (agentSocket === '') {
         throw new Error('Agent socket is required');
       }
@@ -2994,71 +2951,6 @@ export class SshSessionManager {
     return parts.join(' ');
   }
 
-  private buildTemporaryPath(remotePath: string): string {
-    const directory = path.posix.dirname(remotePath);
-    const fileName = path.posix.basename(remotePath);
-    return path.posix.join(directory, `.${fileName}.tmp-${Date.now()}`);
-  }
-
-  private async writeRemoteFile(remotePath: string, content: string, sftp?: SFTPWrapper): Promise<void> {
-    const targetSftp = sftp ?? this.sftp;
-
-    if (!targetSftp) {
-      await this.writeRemoteStreamWithShell(remotePath, Readable.from([content]));
-      return;
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      targetSftp.writeFile(remotePath, content, { encoding: 'utf8', mode: 0o644 }, (error?: Error | null) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-
-        resolve();
-      });
-    });
-  }
-
-  private async renamePath(fromPath: string, toPath: string): Promise<void> {
-    const sftp = this.sftp;
-
-    if (!sftp) {
-      const command = [`from=${quoteForShell(fromPath)}`, `to=${quoteForShell(toPath)}`, 'mv "$from" "$to"'].join('\n');
-      const { stderr, exitCode } = await this.execRemoteCommand(command);
-      if (exitCode !== 0) {
-        throw new Error(stderr.trim() || `Unable to rename ${fromPath}`);
-      }
-      return;
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      sftp.rename(fromPath, toPath, (error: Error | null | undefined) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-
-        resolve();
-      });
-    });
-  }
-
-  private async openSshRename(fromPath: string, toPath: string): Promise<void> {
-    const sftp = this.requireSftp();
-
-    await new Promise<void>((resolve, reject) => {
-      sftp.ext_openssh_rename(fromPath, toPath, (error?: Error | null) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-
-        resolve();
-      });
-    });
-  }
-
   private async unlinkIfExists(remotePath: string): Promise<void> {
     const sftp = this.sftp;
 
@@ -3108,8 +3000,7 @@ export class SshSessionManager {
     });
   }
 
-  private async lstatPath(remotePath: string): Promise<Stats> {
-    const sftp = this.requireSftp();
+  private async lstatPath(remotePath: string, sftp = this.requireSftp()): Promise<Stats> {
 
     return new Promise((resolve, reject) => {
       sftp.lstat(remotePath, (error: Error | undefined, stats) => {
@@ -3121,6 +3012,36 @@ export class SshSessionManager {
         resolve(stats);
       });
     });
+  }
+
+  // Check both sides in bounded chunks. A matching length alone cannot identify
+  // a sidecar left behind by a different file or a previous SSH connection.
+  private async verifyPartial(
+    local: string, remote: string, length: number, sftp?: SFTPWrapper, progress?: FileOperationProgress,
+  ): Promise<number> {
+    if (length === 0) return 0;
+    if (progress) this.throwIfCanceled(progress);
+    const file = await fs.open(local, 'r');
+    try {
+      const stream = (sftp ?? this.requireSftp()).createReadStream(remote, { start: 0, end: length - 1 });
+      const unregister = this.registerTransferStreams(progress, [stream]);
+      let offset = 0;
+      try {
+        for await (const chunk of stream) {
+          if (progress) this.throwIfCanceled(progress);
+          const bytes = Buffer.from(chunk);
+          const expected = Buffer.allocUnsafe(bytes.length);
+          const { bytesRead } = await file.read(expected, 0, bytes.length, offset);
+          if (bytesRead !== bytes.length || !bytes.equals(expected)) return 0;
+          offset += bytesRead;
+        }
+        return offset === length ? length : 0;
+      } finally {
+        unregister();
+      }
+    } finally {
+      await file.close();
+    }
   }
 
   private createRemoteReadStream(remotePath: string, sftp?: SFTPWrapper, start = 0) {
@@ -3303,12 +3224,16 @@ export class SshSessionManager {
 
     let existingPartSize: number | undefined;
     try {
-      existingPartSize = (await this.statPath(partPath, sftp)).size;
-    } catch {
-      existingPartSize = undefined;
+      const partial = await this.lstatPath(partPath, sftp);
+      if (!partial.isFile()) throw new Error('Invalid remote partial file');
+      existingPartSize = partial.size;
+    } catch (error) {
+      if ((error as { code?: number }).code !== 2) throw error;
     }
 
-    const offset = resolveResumeOffset(existingPartSize, sourceSize);
+    const offset = await this.verifyPartial(
+      localPath, partPath, resolveResumeOffset(existingPartSize, sourceSize), sftp, progress,
+    );
     if (progress && offset > 0) {
       // Bytes already on the far side count as transferred so the bar and ETA
       // reflect real remaining work rather than restarting at zero.
@@ -3343,25 +3268,11 @@ export class SshSessionManager {
     if (progress) {
       this.throwIfCanceled(progress);
       this.emitByteProgress(progress, 0, remotePath, true);
+      this.throwIfCanceled(progress);
     }
 
     // Replace any existing destination, then atomically swap the part into place.
-    await this.renameRemoteInto(partPath, remotePath, sftp);
-  }
-
-  private async renameRemoteInto(fromPath: string, toPath: string, sftp: SFTPWrapper): Promise<void> {
-    if (await this.remotePathExists(toPath, sftp)) {
-      await this.deleteRemotePath(toPath);
-    }
-    await new Promise<void>((resolve, reject) => {
-      sftp.rename(fromPath, toPath, (error: Error | null | undefined) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+    await this.remoteFiles(sftp).publish(partPath, remotePath);
   }
 
   /**
@@ -3515,12 +3426,16 @@ export class SshSessionManager {
 
     let existingPartSize: number | undefined;
     try {
-      existingPartSize = (await fsLstat(partPath)).size;
-    } catch {
-      existingPartSize = undefined;
+      const partial = await fsLstat(partPath);
+      if (!partial.isFile()) throw new Error('Invalid local partial file');
+      existingPartSize = partial.size;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
 
-    const offset = resolveResumeOffset(existingPartSize, sourceSize);
+    const offset = await this.verifyPartial(
+      partPath, remotePath, resolveResumeOffset(existingPartSize, sourceSize), sftp, progress,
+    );
     if (progress && offset > 0) {
       this.emitByteProgress(progress, offset, localPath, true);
     }
@@ -3549,10 +3464,10 @@ export class SshSessionManager {
     if (progress) {
       this.throwIfCanceled(progress);
       this.emitByteProgress(progress, 0, localPath, true);
+      this.throwIfCanceled(progress);
     }
 
     // Swap the completed part into place, replacing any prior destination file.
-    await fs.rm(localPath, { force: true });
     await fs.rename(partPath, localPath);
 
     if (progress) {

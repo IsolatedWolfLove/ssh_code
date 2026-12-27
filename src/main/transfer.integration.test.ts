@@ -81,6 +81,25 @@ afterEach(async () => {
 });
 
 describe('resumable transfer engine (real SFTP)', () => {
+  it('protects existing names, permissions and external edits', async () => {
+    const target = path.join(remoteRoot, 'script');
+    await fs.writeFile(target, 'original', { mode: 0o700 });
+    await fs.writeFile(path.join(remoteRoot, 'other'), 'second');
+    await expect(manager.createEntry({ parentPath: '/', name: 'script', kind: 'file' })).rejects.toThrow();
+    await expect(manager.renameEntry({ path: '/other', nextName: 'script' })).rejects.toThrow();
+    const file = await manager.readFile('/script');
+    expect(file.content).toBe('original');
+    await fs.writeFile(target, 'changed');
+    const input = { path: '/script', content: 'local', expectedRevision: file.revision };
+    const result = await manager.writeFileAtomic(input);
+    expect(result.conflict?.content).toBe('changed');
+    expect(await fs.readFile(target, 'utf8')).toBe('changed');
+    const saved = await manager.writeFileAtomic({ ...input, expectedRevision: result.conflict?.revision });
+    expect(saved.revision).toBeTruthy();
+    expect(await fs.readFile(target, 'utf8')).toBe('local');
+    if (process.platform !== 'win32') expect((await fs.stat(target)).mode & 0o777).toBe(0o700);
+  }, 15000);
+
   it('uploads a file, reports byte progress, and stages through a .part', async () => {
     const payload = Buffer.alloc(512 * 1024, 7); // 512 KiB
     const localFile = path.join(localRoot, 'dataset.bin');
@@ -112,20 +131,14 @@ describe('resumable transfer engine (real SFTP)', () => {
     expect(last.transport).toBe('sftp');
   });
 
-  it('resumes an upload from an existing .part instead of restarting', async () => {
+  it.each([true, false])('verifies an upload partial before resuming (matching %s)', async (matches) => {
     const payload = Buffer.alloc(400 * 1024, 3);
     const localFile = path.join(localRoot, 'resume.bin');
     await fs.writeFile(localFile, payload);
 
-    // Pre-seed a partial .part on the remote as if a prior attempt died at
-    // 150 KiB — but POISON the prefix with a marker byte the source never uses.
-    // If the engine truly resumes it keeps these bytes and streams only the
-    // tail, so the poisoned prefix survives. If it restarted from zero it would
-    // overwrite them and the file would equal the clean source. This is what
-    // distinguishes real byte-level resume from an accidental full restart.
     const alreadyThere = 150 * 1024;
-    const poison = Buffer.alloc(alreadyThere, 0xaa);
-    await fs.writeFile(path.join(remoteRoot, `resume.bin${PART_SUFFIX}`), poison);
+    const partial = matches ? payload.subarray(0, alreadyThere) : Buffer.alloc(alreadyThere, 0xaa);
+    await fs.writeFile(path.join(remoteRoot, `resume.bin${PART_SUFFIX}`), partial);
 
     const result = await manager.uploadLocalEntries({
       operationId: 'up-resume',
@@ -136,19 +149,11 @@ describe('resumable transfer engine (real SFTP)', () => {
     expect(result.status).toBe('completed');
 
     const uploaded = await fs.readFile(path.join(remoteRoot, 'resume.bin'));
-    expect(uploaded.length).toBe(payload.length);
-    // Poisoned prefix preserved → the engine resumed, it did not restart.
-    expect(uploaded.subarray(0, alreadyThere).equals(poison)).toBe(true);
-    // Tail beyond the resume offset was streamed fresh from the source.
-    expect(uploaded.subarray(alreadyThere).equals(payload.subarray(alreadyThere))).toBe(true);
-
-    // The pre-existing bytes were also accounted as already-transferred so the
-    // bar/ETA reflect remaining work: a byte-carrying event reaches the offset
-    // without the operation having streamed the whole file from zero.
+    expect(uploaded.equals(payload)).toBe(true);
     const withBytes = events.filter(
       (e) => e.operationId === 'up-resume' && typeof e.transferredBytes === 'number',
     );
-    expect(withBytes.some((e) => (e.transferredBytes ?? 0) >= alreadyThere)).toBe(true);
+    expect(withBytes.some(e => e.transferredBytes === alreadyThere)).toBe(matches);
     const finalByteEvent = withBytes[withBytes.length - 1];
     expect(finalByteEvent.transferredBytes).toBe(payload.length);
   });
@@ -249,17 +254,14 @@ describe('resumable transfer engine (real SFTP)', () => {
     expect(events.some((event) => event.operationId === 'delete-part-directory' && event.status === 'completed')).toBe(true);
   });
 
-  it('resumes a download from a partial local .part (append, no re-fetch)', async () => {
+  it.each([true, false])('verifies a download partial before resuming (matching %s)', async (matches) => {
     const payload = Buffer.alloc(300 * 1024, 2);
     await fs.writeFile(path.join(remoteRoot, 'dl-resume.bin'), payload);
 
-    // Poison the local partial: on a true append-resume the engine keeps these
-    // bytes and only fetches the tail, so the poison survives. A restart would
-    // truncate and re-download, yielding the clean payload.
     const localTarget = path.join(localRoot, 'dl-resume.bin');
     const alreadyThere = 120 * 1024;
-    const poison = Buffer.alloc(alreadyThere, 0xbb);
-    await fs.writeFile(`${localTarget}${PART_SUFFIX}`, poison);
+    const partial = matches ? payload.subarray(0, alreadyThere) : Buffer.alloc(alreadyThere, 0xbb);
+    await fs.writeFile(`${localTarget}${PART_SUFFIX}`, partial);
 
     const result = await manager.downloadEntry({
       operationId: 'down-resume',
@@ -270,14 +272,11 @@ describe('resumable transfer engine (real SFTP)', () => {
     expect(result.status).toBe('completed');
 
     const downloaded = await fs.readFile(localTarget);
-    expect(downloaded.length).toBe(payload.length);
-    expect(downloaded.subarray(0, alreadyThere).equals(poison)).toBe(true);
-    expect(downloaded.subarray(alreadyThere).equals(payload.subarray(alreadyThere))).toBe(true);
-
+    expect(downloaded.equals(payload)).toBe(true);
     const withBytes = events.filter(
       (e) => e.operationId === 'down-resume' && typeof e.transferredBytes === 'number',
     );
-    expect(withBytes.some((e) => (e.transferredBytes ?? 0) >= alreadyThere)).toBe(true);
+    expect(withBytes.some(e => e.transferredBytes === alreadyThere)).toBe(matches);
     const finalByteEvent = withBytes[withBytes.length - 1];
     expect(finalByteEvent.transferredBytes).toBe(payload.length);
   });

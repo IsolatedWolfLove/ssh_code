@@ -41,14 +41,14 @@ func (c *ShellClient) stat(p string, follow bool) (os.FileInfo, error) {
 	q := quoteForShell(p)
 	linkCheck := ""
 	if !follow {
-		linkCheck = `if [ -L "$p" ]; then printf '0 0 l'; exit 0; fi; `
+		linkCheck = `if [ -L "$p" ]; then printf '0 0 l 0'; exit 0; fi; `
 	}
-	out, e := c.run("p=" + q + `; ` + linkCheck + `[ -e "$p" ] || [ -L "$p" ] || exit 44; if [ -d "$p" ]; then kind=d; size=0; else kind=f; size=$(stat -c %s -- "$p" 2>/dev/null || stat -f %z "$p" 2>/dev/null || wc -c < "$p") || exit 1; fi; mtime=$(stat -c %Y -- "$p" 2>/dev/null || stat -f %m "$p" 2>/dev/null || echo 0); printf '%s %s %s' "$size" "$mtime" "$kind"`)
+	out, e := c.run("p=" + q + `; ` + linkCheck + `[ -e "$p" ] || exit 44; if [ -d "$p" ]; then kind=d; size=0; elif [ ! -f "$p" ]; then kind=s; size=0; else kind=f; size=$(stat -Lc %s -- "$p" 2>/dev/null || stat -Lf %z "$p" 2>/dev/null || wc -c < "$p") || exit 1; fi; mtime=$(stat -Lc %Y -- "$p" 2>/dev/null || stat -Lf %m "$p" 2>/dev/null || echo 0); perm=$(stat -Lc %a -- "$p" 2>/dev/null || stat -Lf %Lp "$p" 2>/dev/null || echo 0); printf '%s %s %s %s' "$size" "$mtime" "$kind" "$perm"`)
 	if e != nil {
 		return nil, e
 	}
 	v := strings.Fields(out)
-	if len(v) != 3 {
+	if len(v) != 4 {
 		return nil, fmt.Errorf("invalid remote stat response")
 	}
 	size, e := strconv.ParseInt(v[0], 10, 64)
@@ -56,9 +56,16 @@ func (c *ShellClient) stat(p string, follow bool) (os.FileInfo, error) {
 		return nil, e
 	}
 	stamp, _ := strconv.ParseInt(v[1], 10, 64)
-	mode := os.FileMode(0o600)
+	bits, err := strconv.ParseUint(v[3], 8, 32)
+	if err != nil {
+		return nil, err
+	}
+	mode := os.FileMode(bits).Perm()
 	if v[2] == "l" {
 		mode |= os.ModeSymlink
+	}
+	if v[2] == "s" {
+		mode |= os.ModeIrregular
 	}
 	if v[2] == "d" {
 		mode |= os.ModeDir
@@ -75,7 +82,7 @@ func (c *ShellClient) ReadDir(p string) ([]os.FileInfo, error) {
 		if name == "" {
 			continue
 		}
-		info, e := c.Stat(path.Join(p, name))
+		info, e := c.Lstat(path.Join(p, name))
 		if e != nil {
 			return nil, e
 		}
@@ -94,18 +101,23 @@ func (c *ShellClient) RemoveDirectory(p string) error {
 	return e
 }
 func (c *ShellClient) Rename(old, new string) error {
-	_, e := c.run("mv -- " + quoteForShell(old) + " " + quoteForShell(new))
+	src, dst := quoteForShell(old), quoteForShell(new)
+	_, e := c.run("mv -n -- " + src + " " + dst + " && [ ! -e " + src + " ] && [ ! -L " + src + " ]")
 	return e
 }
-func (c *ShellClient) PosixRename(old, new string) error { return c.Rename(old, new) }
+func (c *ShellClient) PosixRename(old, new string) error {
+	_, e := c.run("mv -f -- " + quoteForShell(old) + " " + quoteForShell(new))
+	return e
+}
 func (c *ShellClient) Open(p string) (File, error) {
 	if _, e := c.Stat(p); e != nil {
 		return nil, e
 	}
 	return &shellFile{client: c, path: p}, nil
 }
-func (c *ShellClient) Create(p string) (File, error) {
-	return c.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC)
+func (c *ShellClient) Chmod(p string, mode os.FileMode) error {
+	_, err := c.run(fmt.Sprintf("chmod %04o %s", mode.Perm(), quoteForShell(p)))
+	return err
 }
 func (c *ShellClient) OpenFile(p string, flags int) (File, error) {
 	if flags&os.O_WRONLY == 0 {
@@ -113,7 +125,9 @@ func (c *ShellClient) OpenFile(p string, flags int) (File, error) {
 	}
 	q := quoteForShell(p)
 	command := ": >> " + q
-	if flags&os.O_TRUNC != 0 {
+	if flags&os.O_EXCL != 0 {
+		command = "umask 077; set -C; [ ! -e " + q + " ] && [ ! -L " + q + " ] && : > " + q
+	} else if flags&os.O_TRUNC != 0 {
 		command = ": > " + q
 	}
 	if _, e := c.run(command); e != nil {

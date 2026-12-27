@@ -118,8 +118,11 @@ func ElectronUserDataDir() (string, error) {
 // dropped (encoding becomes 'none'); the returned NeedsReentry count tracks
 // how many connections need the user to re-enter a password/passphrase.
 func (s *Store) MigrateFromElectron(legacyDir string) (MigrationResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return MigrationResult{}, err
+	}
+	defer release()
 
 	markerPath := filepath.Join(filepath.Dir(s.filePath), migrationMarkerFileName)
 	if _, err := os.Stat(markerPath); err == nil {

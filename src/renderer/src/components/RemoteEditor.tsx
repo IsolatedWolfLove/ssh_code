@@ -1,7 +1,7 @@
 import { Editor, type OnMount } from '@monaco-editor/react';
 import { RefreshCw } from 'lucide-react';
 import type * as MonacoEditor from 'monaco-editor';
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { EditorTabItem } from './EditorTabs';
 import { monaco } from '../monaco';
@@ -12,6 +12,7 @@ interface RemoteEditorProps {
   language: string;
   tab: EditorTabItem;
   revealTarget?: { line: number; column: number } | null;
+  onRevealed: () => void;
   onChange: (nextContent: string | undefined) => void;
 }
 
@@ -49,17 +50,16 @@ const handleMount: OnMount = (editor) => {
   editor.focus();
 };
 
-export function RemoteEditor({ isLoadingFile, language, tab, revealTarget, onChange }: RemoteEditorProps) {
-  const editorRef = useRef<MonacoEditor.editor.IStandaloneCodeEditor | null>(null);
+export function RemoteEditor({ isLoadingFile, language, tab, revealTarget, onRevealed, onChange }: RemoteEditorProps) {
+  const [editor, setEditor] = useState<MonacoEditor.editor.IStandaloneCodeEditor | null>(null);
   const fontScale = useWindowFontScale();
 
   const handleEditorMount: OnMount = (editor, monacoInstance) => {
-    editorRef.current = editor;
+    setEditor(editor);
     handleMount(editor, monacoInstance);
   };
 
   useEffect(() => {
-    const editor = editorRef.current;
     if (!editor || !revealTarget) {
       return;
     }
@@ -70,11 +70,12 @@ export function RemoteEditor({ isLoadingFile, language, tab, revealTarget, onCha
     });
     editor.revealLineInCenter(revealTarget.line);
     editor.focus();
-  }, [revealTarget, tab.id]);
+    onRevealed();
+  }, [editor, revealTarget, onRevealed, tab.id]);
 
   useEffect(() => {
-    editorRef.current?.updateOptions({ fontSize: getScaledFontSize(13, fontScale) });
-  }, [fontScale]);
+    editor?.updateOptions({ fontSize: getScaledFontSize(13, fontScale) });
+  }, [editor, fontScale]);
 
   return (
     <Editor

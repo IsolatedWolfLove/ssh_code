@@ -146,8 +146,11 @@ func parseLegacyTunnels(raw []json.RawMessage) []SavedTunnelConfig {
 
 // GetTunnels mirrors getTunnels: every saved tunnel for savedConnectionID.
 func (s *Store) GetTunnels(savedConnectionID string) ([]SavedTunnelConfig, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {
@@ -185,8 +188,11 @@ func (s *Store) SaveTunnel(savedConnectionID string, tunnel SavedTunnelConfig) e
 		return fmt.Errorf("invalid tunnel configuration")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {
@@ -225,8 +231,11 @@ func (s *Store) SaveTunnel(savedConnectionID string, tunnel SavedTunnelConfig) e
 
 // RemoveTunnel mirrors removeTunnel.
 func (s *Store) RemoveTunnel(savedConnectionID, tunnelID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {

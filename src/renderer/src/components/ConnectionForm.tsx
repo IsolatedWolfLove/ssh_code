@@ -125,8 +125,9 @@ export function ConnectionForm({
       (jumpHost.authMethod === 'privateKey' && (jumpHost.privateKeyPath ?? '').trim() === ''));
   const connectDisabled =
     isBusy ||
-    (authMethod !== 'tailscale' && value.host.trim() === '') ||
-    (authMethod !== 'tailscale' && value.username.trim() === '') ||
+    value.host.trim() === '' ||
+    value.username.trim() === '' ||
+    !Number.isInteger(value.port) || value.port < 1 || value.port > 65535 ||
     (authMethod === 'password' && value.password === '') ||
     (authMethod === 'privateKey' && (value.privateKeyPath ?? '').trim() === '') ||
     hasInvalidJumpHost ||
@@ -225,6 +226,9 @@ export function ConnectionForm({
             onChange({
               ...value,
               authMethod: 'tailscale',
+              port: 22,
+              jumpHost: undefined,
+              username: value.username || tailscaleHosts[0]?.sshUser || '',
               hostVerification: 'off',
             });
           }}
@@ -303,7 +307,7 @@ export function ConnectionForm({
               </div>
               {jumpHost.authMethod === 'password' ? <label><span>Password</span><input type="password" value={jumpHost.password} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, password: event.target.value } })} placeholder="Jump host password" /></label> : null}
               {jumpHost.authMethod === 'privateKey' ? <><label><span>Private Key</span><input value={jumpHost.privateKeyPath ?? ''} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, privateKeyPath: event.target.value } })} placeholder="Path to private key file" /></label><label><span>Passphrase</span><input type="password" value={jumpHost.passphrase ?? ''} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, passphrase: event.target.value } })} placeholder="Optional key passphrase" /></label></> : null}
-              {jumpHost.authMethod === 'agent' ? <label><span>Agent Socket</span><input value={jumpHost.agentSocket ?? ''} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, agentSocket: event.target.value } })} placeholder="Optional; defaults to SSH_AUTH_SOCK" /></label> : null}
+              {jumpHost.authMethod === 'agent' ? <label><span>Agent Socket</span><input value={jumpHost.agentSocket ?? ''} onChange={(event) => onChange({ ...value, jumpHost: { ...jumpHost, agentSocket: event.target.value } })} placeholder="Defaults to SSH_AUTH_SOCK" /></label> : null}
             </div>
           ) : null}
         </>
@@ -311,7 +315,17 @@ export function ConnectionForm({
         <div className="tailscale-mode-panel">
           <div className="tailscale-inline-hint">
             <ShieldCheck size={14} />
-            <span>Pick a host below. The app will use your local Tailscale SSH user and connect immediately.</span>
+            <span>Enter a host or choose an online device below to connect with this SSH username.</span>
+          </div>
+          <div className="field-row tailscale-fields">
+            <label>
+              <span>Host</span>
+              <input value={value.host} onChange={handleField('host')} placeholder="Tailscale hostname or IP" />
+            </label>
+            <label>
+              <span>SSH username</span>
+              <input value={value.username} onChange={handleField('username')} placeholder={tailscaleHosts[0]?.sshUser || 'Remote username'} />
+            </label>
           </div>
         </div>
       )}
@@ -365,7 +379,7 @@ export function ConnectionForm({
           <input
             value={value.agentSocket ?? ''}
             onChange={handleField('agentSocket')}
-            placeholder="Optional; defaults to SSH_AUTH_SOCK"
+            placeholder="Defaults to SSH_AUTH_SOCK"
           />
         </label>
       ) : null}
@@ -457,7 +471,7 @@ export function ConnectionForm({
                         <button
                           type="button"
                           className="saved-connection-button"
-                          disabled={isBusy || !host.online}
+                          disabled={isBusy || !host.online || !host.host.trim() || !(value.username.trim() || host.sshUser?.trim())}
                           onClick={() => {
                             onConnectTailscaleHost?.(host);
                           }}
@@ -469,7 +483,7 @@ export function ConnectionForm({
                               {host.online ? 'Online' : 'Offline'}
                               {host.active ? ' • Active' : ''}
                               {host.os ? ` • ${host.os}` : ''}
-                              {host.sshUser ? ` • ${host.sshUser}` : ''}
+                              {(value.username.trim() || host.sshUser) ? ` • ${value.username.trim() || host.sshUser}` : ''}
                             </span>
                           </div>
                           <span className="saved-connection-button-label">

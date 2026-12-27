@@ -1,5 +1,5 @@
 import type { ElectronApi } from '../../../shared/electron-api';
-import type { ConnectResult, ConnectionStatePayload, VideoFrameEvent } from '../../../shared/contracts';
+import type { ConnectResult, ConnectionStatePayload, SearchRemoteFilesResult, VideoFrameEvent } from '../../../shared/contracts';
 
 // Keep the renderer build independent of generated, ignored Wails files.
 // Wails injects these APIs before loading the application bundle.
@@ -16,10 +16,18 @@ async function connected<T>(method: string, ...args: unknown[]): Promise<T> {
   if (!connectionId) throw new Error('No active SSH connection');
   return call<T>(method, connectionId, ...args);
 }
+// Pin delayed actions to the session in which the user initiated them.
+async function scoped<T>(method: string, owner: string | undefined, input: unknown): Promise<T> {
+  if (owner && owner !== connectionId) throw new Error('This SSH session has ended');
+  return connected<T>(method, input);
+}
 function on<T>(name: string, callback: (payload: T) => void): () => void {
   return (window as unknown as WailsWindow).runtime.EventsOnMultiple(name, callback, -1);
 }
 const api: ElectronApi = {
+  setUnsavedChanges: (dirty) => call('SetUnsavedChanges', dirty),
+  onWindowCloseRequest: (callback) => on('window:close-request', callback),
+  confirmWindowClose: () => call('ConfirmWindowClose'),
   connect: async (input) => {
     const result = await call<ConnectResult>('Connect', input);
     connectionId = result.connectionId;
@@ -37,6 +45,8 @@ const api: ElectronApi = {
     finally { if (connectionId === id) connectionId = null; }
   },
   onConnectionState: (callback) => on<ConnectionStatePayload>('connection:state', (event) => {
+    if (connectionId && event.connectionId && event.connectionId !== connectionId) return;
+    if (event.state === 'disconnected') connectionId = null;
     if (event.state === 'connected' && event.connectionId) connectionId = event.connectionId;
     callback(event);
   }),
@@ -66,18 +76,21 @@ const api: ElectronApi = {
   readFile: (path) => connected('ReadFile', path),
   readBinaryFile: (input) => connected('ReadBinaryFile', input),
   startAutomaticMediaCache: (path) => connected('StartAutomaticMediaCache', path),
-  queueIdleDownload: (input) => connected('QueueIdleDownload', input),
+  queueIdleDownload: (input, owner) => scoped('QueueIdleDownload', owner, input),
   getIdleTransferSnapshot: () => connected('GetIdleTransferSnapshot'),
   cancelIdleDownload: (path) => connected('CancelIdleDownload', path),
   cancelIdleDownloadGroup: (path) => connected('CancelIdleDownloadGroup', path),
-  writeFileAtomic: (input) => connected('WriteFileAtomic', input),
-  createEntry: (input) => connected('CreateEntry', input),
-  renameEntry: (input) => connected('RenameEntry', input),
-  deleteEntry: (input) => connected('DeleteEntry', input),
-  uploadLocalEntries: (input) => connected('UploadLocalEntries', input),
-  downloadEntry: (input) => connected('DownloadEntry', input),
+  writeFileAtomic: (input, owner) => scoped('WriteFileAtomic', owner, input),
+  createEntry: (input, owner) => scoped('CreateEntry', owner, input),
+  renameEntry: (input, owner) => scoped('RenameEntry', owner, input),
+  deleteEntry: (input, owner) => scoped('DeleteEntry', owner, input),
+  uploadLocalEntries: (input, owner) => scoped('UploadLocalEntries', owner, input),
+  downloadEntry: (input, owner) => scoped('DownloadEntry', owner, input),
   getTransferCapabilities: () => connected('GetTransferCapabilities'),
-  searchInFiles: (input) => connected('SearchInFiles', input),
+  searchInFiles: async (input, owner) => {
+    const result = await scoped<SearchRemoteFilesResult>('SearchInFiles', owner, input);
+    return { ...result, matches: result.matches ?? [] };
+  },
   getRemoteShellSupport: () => connected('GetRemoteShellSupport'),
   killRemoteShellSession: (name) => connected('KillRemoteShellSession', name),
   stopHostMetrics: () => connected('StopHostMetrics'),

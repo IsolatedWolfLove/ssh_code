@@ -2,6 +2,7 @@ package idletransfer
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/IsolatedWolfLove/ssh-studio-server/internal/localfile"
 )
 
 // DefaultCacheLimitBytes mirrors DEFAULT_CACHE_LIMIT_BYTES in
@@ -392,25 +395,22 @@ func (m *Manager) ReadCached(remotePath string, size int64, modifiedAt *int64) (
 	m.mu.Lock()
 	record, ok := m.cacheRecords[remotePath]
 	m.mu.Unlock()
-	if !ok || record.size != size {
+	if !ok {
 		return nil, false
 	}
-	if modifiedAt != nil && record.modifiedAt != nil && *modifiedAt != *record.modifiedAt {
-		return nil, false
+	if record.size == size && (modifiedAt == nil || record.modifiedAt == nil || *modifiedAt == *record.modifiedAt) {
+		if data, err := os.ReadFile(record.localPath); err == nil && int64(len(data)) == size {
+			return data, true
+		}
 	}
-
-	data, err := os.ReadFile(record.localPath)
-	if err != nil {
-		m.mu.Lock()
+	m.mu.Lock()
+	if current, ok := m.cacheRecords[remotePath]; ok && current == record {
 		delete(m.cacheRecords, remotePath)
 		m.cachedBytes -= record.size
-		if m.cachedBytes < 0 {
-			m.cachedBytes = 0
-		}
-		m.mu.Unlock()
-		return nil, false
+		_ = os.Remove(record.localPath)
 	}
-	return data, true
+	m.mu.Unlock()
+	return nil, false
 }
 
 // --- internals ---------------------------------------------------------------
@@ -473,10 +473,10 @@ func (m *Manager) scanAutomaticDirectory(ctx context.Context, remoteDirectory st
 			m.mu.Lock()
 			_, alreadyCached := m.cacheRecords[entry.Path]
 			cacheDir := m.cacheDir
-			skip := size == 0 || reservedBytes+size > m.cacheLimitBytes || alreadyCached || cacheDir == ""
+			skip := generation != m.automaticScanGeneration || ctx.Err() != nil || size == 0 || reservedBytes+size > m.cacheLimitBytes || alreadyCached || cacheDir == ""
 			if !skip {
 				reservedBytes += size
-				localName := fmt.Sprintf("%d-%s", len(m.queuedPaths), filepath.Base(entry.Name))
+				localName := fmt.Sprintf("%x", sha256.Sum256([]byte(entry.Path)))
 				m.enqueueLocked(&transferItem{
 					remotePath: entry.Path,
 					localPath:  filepath.Join(cacheDir, localName),
@@ -521,6 +521,9 @@ func (m *Manager) queueDirectory(ctx context.Context, remoteDirectory, localDire
 			return err
 		}
 		for _, entry := range entries {
+			if entry.Name == "" || entry.Name == "." || entry.Name == ".." || strings.ContainsAny(entry.Name, "/\\") || filepath.Base(entry.Name) != entry.Name {
+				return fmt.Errorf("invalid remote name: %q", entry.Name)
+			}
 			localEntryPath := filepath.Join(current.local, entry.Name)
 			if entry.IsDir {
 				if err := os.MkdirAll(localEntryPath, 0o755); err != nil {
@@ -656,10 +659,6 @@ func (m *Manager) runWorker(ctx context.Context) {
 		m.mu.Unlock()
 		itemCancel()
 
-		if err != nil {
-			_ = os.Remove(item.localPath + ".part")
-		}
-
 		if ctx.Err() != nil {
 			return
 		}
@@ -682,7 +681,15 @@ func (m *Manager) transferFile(ctx context.Context, item *transferItem) error {
 		}
 	}
 
-	partPath := item.localPath + ".part"
+	tmp, err := os.CreateTemp(filepath.Dir(item.localPath), ".sshstudio-*.part")
+	if err != nil {
+		return err
+	}
+	partPath := tmp.Name()
+	defer os.Remove(partPath)
+	if err := tmp.Close(); err != nil {
+		return err
+	}
 	var fetchErr error
 	if source, ok := m.source.(interface {
 		FetchContext(context.Context, string, string, func(int) error) error
@@ -708,5 +715,12 @@ func (m *Manager) transferFile(ctx context.Context, item *transferItem) error {
 		}
 	}
 
-	return os.Rename(partPath, item.localPath)
+	if item.cache {
+		return os.Rename(partPath, item.localPath)
+	}
+	// Refuse to overwrite a file created while the idle download was running.
+	if err := localfile.PublishExclusive(partPath, item.localPath); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return nil
 }

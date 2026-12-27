@@ -100,6 +100,7 @@ export async function startSftpServer(rootDir: string): Promise<SftpTestServer> 
             } else {
               fsFlags = 'r';
             }
+            if (flags & OPEN_MODE.EXCL) fsFlags = 'wx';
             fs.open(target, fsFlags, 0o644, (err, fd) => {
               if (err) {
                 sftp.status(reqid, STATUS_CODE.NO_SUCH_FILE);
@@ -165,10 +166,18 @@ export async function startSftpServer(rootDir: string): Promise<SftpTestServer> 
             });
           };
           sftp.on('STAT', doStat);
-          sftp.on('LSTAT', doStat);
+          sftp.on('LSTAT', (reqid, p) => {
+            fs.lstat(resolve(p), (err, stats) => {
+              if (err) sftp.status(reqid, STATUS_CODE.NO_SUCH_FILE);
+              else sftp.attrs(reqid, statsToAttrs(stats));
+            });
+          });
 
           sftp.on('FSETSTAT', (reqid) => sftp.status(reqid, STATUS_CODE.OK));
-          sftp.on('SETSTAT', (reqid) => sftp.status(reqid, STATUS_CODE.OK));
+          sftp.on('SETSTAT', (reqid, p, attrs) => {
+            if (typeof attrs.mode !== 'number') return sftp.status(reqid, STATUS_CODE.OK);
+            fs.chmod(resolve(p), attrs.mode, err => sftp.status(reqid, err ? STATUS_CODE.FAILURE : STATUS_CODE.OK));
+          });
 
           sftp.on('RENAME', (reqid, oldPath, newPath) => {
             fs.rename(resolve(oldPath), resolve(newPath), (err) => {

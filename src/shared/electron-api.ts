@@ -48,6 +48,9 @@ import type {
 } from './contracts';
 
 export interface ElectronApi {
+  setUnsavedChanges?: (dirty: boolean) => Promise<void>;
+  onWindowCloseRequest?: (callback: () => void) => () => void;
+  confirmWindowClose?: () => Promise<void>;
   openNewWindow: () => Promise<void>;
   openExternal: (url: string) => Promise<void>;
   readClipboardText: () => Promise<string>;
@@ -66,19 +69,19 @@ export interface ElectronApi {
   readFile: (remotePath: string) => Promise<RemoteFilePayload>;
   readBinaryFile: (input: ReadRemoteBinaryFileInput) => Promise<RemoteBinaryFilePayload>;
   startAutomaticMediaCache: (remoteDirectory: string) => Promise<IdleTransferSnapshot>;
-  queueIdleDownload: (input: QueueIdleDownloadInput) => Promise<IdleTransferSnapshot | null>;
+  queueIdleDownload: (input: QueueIdleDownloadInput, owner?: string) => Promise<IdleTransferSnapshot | null>;
   getIdleTransferSnapshot: () => Promise<IdleTransferSnapshot>;
   cancelIdleDownload: (remotePath: string) => Promise<IdleTransferSnapshot>;
   cancelIdleDownloadGroup: (groupPath: string) => Promise<IdleTransferSnapshot>;
-  writeFileAtomic: (input: SaveRemoteFileInput) => Promise<SaveRemoteFileResult>;
-  createEntry: (input: CreateRemoteEntryInput) => Promise<RemoteDirectoryEntry>;
-  renameEntry: (input: RenameRemoteEntryInput) => Promise<RemoteDirectoryEntry>;
-  deleteEntry: (input: DeleteRemoteEntryInput) => Promise<void>;
-  uploadLocalEntries: (input: UploadLocalEntriesInput) => Promise<FileOperationResult>;
-  downloadEntry: (input: DownloadRemoteEntryInput) => Promise<FileOperationResult>;
+  writeFileAtomic: (input: SaveRemoteFileInput, owner?: string) => Promise<SaveRemoteFileResult>;
+  createEntry: (input: CreateRemoteEntryInput, owner?: string) => Promise<RemoteDirectoryEntry>;
+  renameEntry: (input: RenameRemoteEntryInput, owner?: string) => Promise<RemoteDirectoryEntry>;
+  deleteEntry: (input: DeleteRemoteEntryInput, owner?: string) => Promise<void>;
+  uploadLocalEntries: (input: UploadLocalEntriesInput, owner?: string) => Promise<FileOperationResult>;
+  downloadEntry: (input: DownloadRemoteEntryInput, owner?: string) => Promise<FileOperationResult>;
   cancelFileOperation: (operationId: string) => Promise<void>;
   getTransferCapabilities: () => Promise<TransferCapabilities>;
-  searchInFiles: (input: SearchRemoteFilesInput) => Promise<SearchRemoteFilesResult>;
+  searchInFiles: (input: SearchRemoteFilesInput, owner?: string) => Promise<SearchRemoteFilesResult>;
   pickPrivateKeyPath: () => Promise<string | null>;
   pickKnownHostsPath: () => Promise<string | null>;
   pickUploadEntries: () => Promise<string[]>;

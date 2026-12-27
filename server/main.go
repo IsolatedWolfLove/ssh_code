@@ -27,6 +27,7 @@ func main() {
 		},
 		BackgroundColour: &options.RGBA{R: 27, G: 38, B: 54, A: 1},
 		OnStartup:        sshApp.Startup,
+		OnBeforeClose:    sshApp.BeforeClose,
 		OnShutdown:       sshApp.Shutdown,
 		Bind: []interface{}{
 			sshApp,

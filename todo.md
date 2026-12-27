@@ -2,6 +2,12 @@
 
 > 本文是 `ssh-studio-server` 的产品、架构和工程实施清单。任务状态使用：`[ ]` 未开始、`[-]` 进行中、`[x]` 已完成、`[!]` 阻塞。
 
+## 当前桌面应用与计划范围
+
+当前发行版使用 Wails 和 React。仓库中的 `server/app` 和 `server/internal` 在本机运行，负责 SSH 连接、SFTP 和 shell 文件访问、传输、搜索及配置持久化。前端通过 `src/renderer/src/lib/wails-api-impl.ts` 调用本机 Go 方法。`src/main` 保留了旧 Electron 兼容代码。
+
+下文的 `ssh-studio-server` 是计划部署到远端的独立进程。桌面端已能在没有该进程时进行编辑冲突比较、断点校验和可取消搜索。远端进程的部署、握手、索引和任务管理仍在计划中。
+
 ## 1. 项目目标
 
 将 SSH Studio 从“主要依赖 SFTP 和远端 shell 命令的桌面客户端”升级为“桌面端 + 按需部署的远端能力层”。远端 server 负责靠近数据执行文件、搜索、任务、Git、LSP、端口、容器和系统信息操作，桌面端负责连接、安全授权、状态管理和 UI。
@@ -60,8 +66,8 @@ SSH Studio Desktop
 │   ├── Explorer / Editor / Terminal
 │   ├── Problems / Tasks / Git / Ports
 │   └── Server capability UI
-├── Preload typed API
-└── Electron Main
+├── Wails renderer bridge
+└── Wails Go backend (local)
     ├── SSH connection manager
     ├── Server bootstrapper
     ├── Server RPC client
@@ -187,14 +193,14 @@ src/renderer/src/server/
 - [ ] 增加 Linux x64/arm64 和 macOS x64/arm64 构建矩阵。
 - [ ] 产出 `manifest.json`，包含文件名、平台、版本、大小和 SHA-256。
 - [ ] 对 release manifest 和二进制生成签名。
-- [ ] Electron 开发模式能找到本地构建产物。
+- [ ] Wails 开发模式能找到本地构建产物。
 - [ ] electron-builder 将 server 产物作为 `extraResources` 打进安装包。
 - [ ] 安装包缺少目标平台产物时，在连接前给出明确提示。
 
 ### 6.3 CI
 
 - [ ] Go format、vet、unit test 和 race test。
-- [ ] TypeScript typecheck、Vitest 和 Electron build。
+- [ ] TypeScript 类型检查、Vitest 和 Wails 前端生产构建。
 - [ ] 每个平台验证二进制可以运行 `--version` 和 `self-test`。
 - [ ] release workflow 同时上传桌面安装包、server manifest 和校验文件。
 
@@ -250,13 +256,13 @@ src/renderer/src/server/
 - [ ] 断网远端仍能通过桌面端上传完成部署。
 - [ ] 损坏上传、磁盘满、无执行权限和协议不兼容都有可恢复错误。
 
-## 8. 阶段 3：RPC Client 和 Electron 集成
+## 8. 阶段 3：RPC 客户端和 Wails 集成
 
-- [ ] 在主进程实现单独的 `ServerRpcClient`，不要继续扩展巨型 `ssh-session.ts`。
-- [ ] 每个 Electron 窗口拥有独立 server session 和事件订阅。
+- [ ] 在本机 Go 后端为远端 RPC 客户端建立独立的 internal 包。
+- [ ] 每个 Wails 窗口拥有独立 server session 和事件订阅。
 - [ ] 实现请求超时、取消、pending request 清理和 Channel 关闭处理。
 - [ ] 实现 notification 路由和 stream registry。
-- [ ] 实现主进程到 preload 的最小权限 API。
+- [ ] 在本机 Go 后端仅向 Wails 暴露必要的方法。
 - [ ] renderer 不直接发送任意 RPC method，只能调用共享契约中允许的方法。
 - [ ] 断线时拒绝所有 pending request，清理 marker、任务流和 watcher。
 - [ ] 重连时重新握手并恢复可恢复模块。
@@ -411,7 +417,7 @@ src/renderer/src/server/
 - [ ] 定义 Tool Pack manifest schema。
 - [ ] 构建 TypeScript Pack。
 - [ ] Pack 构建过程固定依赖版本并生成 SBOM。
-- [ ] Pack 压缩、签名并作为 Electron extraResource 发布。
+- [ ] Pack 压缩、签名并随 Wails 桌面应用分发。
 - [ ] 桌面端只在需要时上传 Pack。
 - [ ] server 负责校验、解压、锁定、版本切换和清理。
 - [ ] Pack 目录不可被工作区写入。
@@ -567,7 +573,7 @@ src/renderer/src/server/
 - [ ] 定义稳定 workspace identity：savedConnectionId + 远端 realpath + 可选 containerId/worktreeId。
 - [ ] 为恢复快照定义 versioned schema 和迁移策略。
 - [ ] 区分桌面 UI 状态、远端资源状态、敏感草稿和不可恢复状态。
-- [ ] 桌面 UI 快照保存在 Electron userData，不依赖远端 server 存活。
+- [ ] 桌面 UI 快照保存在本机 SSH Studio 配置目录，不依赖远端 server 存活。
 - [ ] server 只返回任务、端口、watcher、LSP、transfer 和 supervisor 等资源快照。
 - [ ] 快照不保存密码、私钥口令、Agent token、模型密钥或完整环境变量。
 - [ ] 每个窗口和工作区使用独立 snapshotId，避免多窗口互相覆盖。
@@ -590,7 +596,7 @@ src/renderer/src/server/
 
 ### 17.3 未保存草稿
 
-- [ ] 脏标签内容可以保存为本地恢复草稿，默认使用 Electron `safeStorage` 加密。
+- [ ] 脏标签内容可以保存为本地恢复草稿，由本机 Go 后端加密存储。
 - [ ] `safeStorage` 不可用时默认只保存标签元数据，保存明文草稿必须用户明确允许。
 - [ ] 草稿记录 base revision、远端路径、编码、换行符和更新时间。
 - [ ] 设置单文件、单工作区和全局草稿容量上限。

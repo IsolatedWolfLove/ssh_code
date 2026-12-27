@@ -144,18 +144,21 @@ func NewStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("unable to create store directory: %w", err)
 	}
+	st := &Store{filePath: filepath.Join(dir, connectionsFileName)}
+	release, err := st.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	key, err := GenerateOrLoadKey(dir)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{filePath: filepath.Join(dir, connectionsFileName), key: key}, nil
+	st.key = key
+	return st, nil
 }
 
-// GetConnectionID mirrors SavedConnectionStore.getConnectionId: computes the
-// stable ID a (host, port, username) triple maps to, without needing an
-// existing stored entry. Callers use this to know a connection's id before
-// it has necessarily been saved (e.g. app.go's Connect wires this up before
-// dialing, matching src/main/index.ts's ordering).
+// GetConnectionID returns the legacy endpoint ID shared by authentication profiles.
 func (s *Store) GetConnectionID(host string, port int, username string) string {
 	return buildSavedConnectionID(host, port, username)
 }
@@ -163,8 +166,11 @@ func (s *Store) GetConnectionID(host string, port int, username string) string {
 // List mirrors listSummaries: every saved connection, most recently
 // connected first.
 func (s *Store) List() ([]SavedConnectionSummary, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {
@@ -184,8 +190,11 @@ func (s *Store) List() ([]SavedConnectionSummary, error) {
 // and decrypts its secrets back into a ConnectInput ready to hand to
 // internal/ssh.Manager.Connect.
 func (s *Store) GetConnectInput(savedConnectionID string) (ConnectInput, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return ConnectInput{}, err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {
@@ -201,13 +210,16 @@ func (s *Store) GetConnectInput(savedConnectionID string) (ConnectInput, error) 
 	return ConnectInput{}, fmt.Errorf("saved connection not found")
 }
 
-// Save mirrors saveConnection: upserts by (host, port, username)-derived id,
+// Save upserts by host, port, username and authentication method,
 // preserving the previous entry's displayName/workspacePaths/tunnels,
 // bumping lastConnectedAt to now, then re-sorts and truncates to
 // MaxSavedConnections.
 func (s *Store) Save(input ConnectInput) (SavedConnectionSummary, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return SavedConnectionSummary{}, err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {
@@ -215,11 +227,23 @@ func (s *Store) Save(input ConnectInput) (SavedConnectionSummary, error) {
 	}
 
 	id := buildSavedConnectionID(input.Host, input.Port, input.Username)
+	// Preserve legacy IDs for the first profile. Additional methods get stable
+	// independent entries and keep their own credentials, workspaces and tunnels.
 	var previous *StoredConnection
+	method := orDefault(input.AuthMethod, "password")
+	base := id
 	for i := range data.Connections {
-		if data.Connections[i].ID == id {
-			previous = &data.Connections[i]
+		item := &data.Connections[i]
+		if buildSavedConnectionID(item.Host, item.Port, item.Username) != base {
+			continue
+		}
+		if orDefault(item.AuthMethod, "password") == method {
+			previous = item
+			id = item.ID
 			break
+		}
+		if item.ID == base {
+			id = base + "-" + method
 		}
 	}
 
@@ -228,6 +252,7 @@ func (s *Store) Save(input ConnectInput) (SavedConnectionSummary, error) {
 		return SavedConnectionSummary{}, err
 	}
 
+	next.ID = id
 	merged := make([]StoredConnection, 0, len(data.Connections)+1)
 	merged = append(merged, next)
 	for _, connection := range data.Connections {
@@ -250,8 +275,11 @@ func (s *Store) Save(input ConnectInput) (SavedConnectionSummary, error) {
 
 // Remove mirrors removeConnection.
 func (s *Store) Remove(savedConnectionID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {
@@ -279,8 +307,11 @@ func (s *Store) Rename(savedConnectionID string, displayName string) error {
 		return nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {
@@ -310,8 +341,11 @@ func (s *Store) UpdateWorkspacePath(savedConnectionID string, workspacePath stri
 		return nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	release, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	data, err := s.readDataLocked()
 	if err != nil {
@@ -336,50 +370,6 @@ func (s *Store) UpdateWorkspacePath(savedConnectionID string, workspacePath stri
 	}
 
 	return s.writeDataLocked(data)
-}
-
-// --- persistence -------------------------------------------------------------
-
-func (s *Store) readDataLocked() (dataFile, error) {
-	empty := dataFile{Version: storedFileVersion, Connections: []StoredConnection{}}
-
-	raw, err := os.ReadFile(s.filePath)
-	if err != nil {
-		// Mirrors readData in saved-connections.ts: a missing or unreadable
-		// file degrades to an empty store rather than surfacing an error - a
-		// corrupt file must not brick the app.
-		return empty, nil
-	}
-
-	var parsed dataFile
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return empty, nil
-	}
-	if parsed.Version != storedFileVersion {
-		return empty, nil
-	}
-	if parsed.Connections == nil {
-		parsed.Connections = []StoredConnection{}
-	}
-	return parsed, nil
-}
-
-func (s *Store) writeDataLocked(data dataFile) error {
-	if err := os.MkdirAll(filepath.Dir(s.filePath), 0o755); err != nil {
-		return err
-	}
-
-	data.Version = storedFileVersion
-	raw, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	// 0600 rather than saved-connections.ts's default file mode: the file
-	// contains encrypted secrets, and there's no reason to make it
-	// world/group-readable even though the ciphertext itself is opaque
-	// without the sibling key file.
-	return os.WriteFile(s.filePath, raw, 0o600)
 }
 
 // --- conversions --------------------------------------------------------------

@@ -9,11 +9,10 @@ import (
 	"path"
 	"strings"
 	"sync"
-	"time"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	internalsftp "github.com/IsolatedWolfLove/ssh-studio-server/internal/sftp"
 	internalssh "github.com/IsolatedWolfLove/ssh-studio-server/internal/ssh"
 	internalstore "github.com/IsolatedWolfLove/ssh-studio-server/internal/store"
 	internalterminal "github.com/IsolatedWolfLove/ssh-studio-server/internal/terminal"
@@ -34,6 +33,7 @@ const (
 // internal/sftp, internal/terminal, internal/store packages.
 type App struct {
 	ctx        context.Context
+	unsaved    atomic.Bool
 	connectMu  sync.Mutex
 	servicesMu sync.Mutex
 	services   map[string]*connectionServices
@@ -121,14 +121,13 @@ func (a *App) emitFileOperationEvent(payload FileOperationEvent) {
 
 // --- Connection lifecycle -------------------------------------------------
 
-// Connect mirrors SshSessionManager.connect plus the savedConnectionId /
-// saveConnection side effect wired in around it by index.ts's ssh:connect
-// handler: the saved-connection id is computed from (host, port, username)
-// before dialing, and on success the connection is upserted into the store
-// (creating it on a first-ever connect, or bumping lastConnectedAt on a
-// repeat) - saving is a side effect of every successful connect, not just an
-// explicit "save" action.
+// Connect opens the session before updating its saved authentication profile.
 func (a *App) Connect(input ConnectInput) (ConnectResult, error) {
+	input.Host = strings.TrimSpace(input.Host)
+	input.Username = strings.TrimSpace(input.Username)
+	if input.Host == "" || input.Username == "" || input.Port < 0 || input.Port > 65535 {
+		return ConnectResult{}, fmt.Errorf("enter a host, username and valid port")
+	}
 	a.connectMu.Lock()
 	defer a.connectMu.Unlock()
 	a.servicesMu.Lock()
@@ -152,9 +151,7 @@ func (a *App) Connect(input ConnectInput) (ConnectResult, error) {
 	})
 
 	var savedConnectionID string
-	if a.store != nil {
-		savedConnectionID = a.store.GetConnectionID(input.Host, input.Port, input.Username)
-	}
+	var saveWarning string
 
 	managerInput := toManagerConnectInput(input)
 	managerInput.OnAuthMessage = func(message string) {
@@ -181,10 +178,11 @@ func (a *App) Connect(input ConnectInput) (ConnectResult, error) {
 	if a.store != nil {
 		if summary, saveErr := a.store.Save(toStoreConnectInput(input)); saveErr == nil {
 			savedConnectionID = summary.ID
+		} else {
+			saveWarning = saveErr.Error()
 		}
-		// A save failure is not fatal to the connection itself, mirroring
-		// index.ts (saveConnection runs after connect resolves and is not
-		// awaited into the error path).
+	} else {
+		saveWarning = "Connected, but saved connections are unavailable."
 	}
 
 	a.startServices(result.ConnectionID)
@@ -202,6 +200,7 @@ func (a *App) Connect(input ConnectInput) (ConnectResult, error) {
 		HomeDir:           result.HomeDir,
 		FilesystemState:   result.FilesystemState,
 		SavedConnectionID: savedConnectionID,
+		SaveWarning:       saveWarning,
 	}, nil
 }
 
@@ -390,179 +389,13 @@ func (a *App) Disconnect(connectionID string) error {
 	err := a.manager.Disconnect(connectionID)
 	a.emitConnectionState(ConnectionStatePayload{
 		State:           "disconnected",
+		ConnectionID:    connectionID,
 		Message:         "Disconnected",
 		FilesystemState: "idle",
 		Reason:          "manual",
 		Recoverable:     true,
 	})
 	return err
-}
-
-// --- SFTP file operations --------------------------------------------------
-
-func (a *App) sftpClient(connectionID string) (internalsftp.FileSystem, error) {
-	session, err := a.manager.Get(connectionID)
-	if err != nil {
-		return nil, err
-	}
-	client := session.SFTP()
-	if client == nil {
-		return nil, fmt.Errorf("no active SFTP session")
-	}
-	return client, nil
-}
-
-// ReadDir uses SFTP or the shell filesystem selected during connection.
-func (a *App) ReadDir(connectionID, remotePath string) ([]RemoteDirectoryEntry, error) {
-	client, err := a.sftpClient(connectionID)
-	if err != nil {
-		return nil, err
-	}
-
-	entries, err := internalsftp.ReadDir(client, remotePath)
-	if err != nil {
-		return nil, err
-	}
-
-	result := make([]RemoteDirectoryEntry, 0, len(entries))
-	for _, entry := range entries {
-		out := RemoteDirectoryEntry{Name: entry.Name, Path: entry.Path, Kind: string(entry.Kind)}
-		if entry.HasSize {
-			size := entry.Size
-			out.Size = &size
-		}
-		if entry.HasModifiedAt {
-			modifiedAt := entry.ModifiedAt
-			out.ModifiedAt = &modifiedAt
-		}
-		result = append(result, out)
-	}
-	return result, nil
-}
-
-// ReadFile mirrors readFile in ssh-session.ts's SFTP path.
-func (a *App) ReadFile(connectionID, remotePath string) (RemoteFilePayload, error) {
-	client, err := a.sftpClient(connectionID)
-	if err != nil {
-		return RemoteFilePayload{}, err
-	}
-	content, err := internalsftp.ReadFile(client, remotePath)
-	if err != nil {
-		return RemoteFilePayload{}, err
-	}
-	return RemoteFilePayload{Path: remotePath, Content: content}, nil
-}
-
-// WriteFileAtomic mirrors writeFileAtomic in ssh-session.ts.
-func (a *App) WriteFileAtomic(connectionID string, input SaveRemoteFileInput) (SaveRemoteFileResult, error) {
-	client, err := a.sftpClient(connectionID)
-	if err != nil {
-		return SaveRemoteFileResult{}, err
-	}
-	if err := internalsftp.WriteFileAtomic(client, input.Path, input.Content); err != nil {
-		return SaveRemoteFileResult{}, err
-	}
-	return SaveRemoteFileResult{Path: input.Path, SavedAt: time.Now().UTC().Format(time.RFC3339)}, nil
-}
-
-// CreateEntry mirrors createEntry in ssh-session.ts.
-func (a *App) CreateEntry(connectionID string, input CreateRemoteEntryInput) (RemoteDirectoryEntry, error) {
-	client, err := a.sftpClient(connectionID)
-	if err != nil {
-		return RemoteDirectoryEntry{}, err
-	}
-	entry, err := internalsftp.CreateEntry(client, input.ParentPath, input.Name, internalsftp.EntryKind(input.Kind))
-	if err != nil {
-		return RemoteDirectoryEntry{}, err
-	}
-	out := RemoteDirectoryEntry{Name: entry.Name, Path: entry.Path, Kind: string(entry.Kind)}
-	if entry.HasSize {
-		size := entry.Size
-		out.Size = &size
-	}
-	return out, nil
-}
-
-// RenameEntry mirrors renameEntry in ssh-session.ts.
-func (a *App) RenameEntry(connectionID string, input RenameRemoteEntryInput) (RemoteDirectoryEntry, error) {
-	client, err := a.sftpClient(connectionID)
-	if err != nil {
-		return RemoteDirectoryEntry{}, err
-	}
-	entry, err := internalsftp.RenameEntry(client, input.Path, input.NextName)
-	if err != nil {
-		return RemoteDirectoryEntry{}, err
-	}
-	out := RemoteDirectoryEntry{Name: entry.Name, Path: entry.Path, Kind: string(entry.Kind)}
-	if entry.HasSize {
-		size := entry.Size
-		out.Size = &size
-	}
-	if entry.HasModifiedAt {
-		modifiedAt := entry.ModifiedAt
-		out.ModifiedAt = &modifiedAt
-	}
-	return out, nil
-}
-
-// DeleteEntry mirrors deleteEntry in ssh-session.ts.
-func (a *App) DeleteEntry(connectionID string, input DeleteRemoteEntryInput) error {
-	client, err := a.sftpClient(connectionID)
-	if err != nil {
-		return err
-	}
-
-	operationID := input.OperationID
-	if operationID == "" {
-		operationID = newID()
-	}
-
-	a.emitFileOperationEvent(FileOperationEvent{
-		OperationID: operationID, Kind: "delete", Status: "running",
-		SourcePath: input.Path, TargetPath: input.Path,
-		Message: fmt.Sprintf("Deleting %s", input.Path), TotalItems: 1,
-	})
-
-	if err := internalsftp.DeleteEntry(client, input.Path); err != nil {
-		a.emitFileOperationEvent(FileOperationEvent{
-			OperationID: operationID, Kind: "delete", Status: "failed",
-			SourcePath: input.Path, TargetPath: input.Path,
-			Message: fmt.Sprintf("Delete failed for %s", input.Path),
-			Error:   err.Error(), Retryable: true, TotalItems: 1,
-		})
-		return err
-	}
-
-	a.emitFileOperationEvent(FileOperationEvent{
-		OperationID: operationID, Kind: "delete", Status: "completed",
-		SourcePath: input.Path, TargetPath: input.Path,
-		Message: fmt.Sprintf("Deleted %s", input.Path), CompletedItems: 1, TotalItems: 1,
-	})
-	return nil
-}
-
-// CancelFileOperation mirrors the cancel path wired through
-// registerOperationCancel in ssh-session.ts.
-func (a *App) CancelFileOperation(operationID string) error {
-	a.cancelMu.Lock()
-	cancel, ok := a.cancelFuncs[operationID]
-	a.cancelMu.Unlock()
-	if ok {
-		cancel()
-	}
-	return nil
-}
-
-func (a *App) registerCancel(operationID string, cancel context.CancelFunc) {
-	a.cancelMu.Lock()
-	a.cancelFuncs[operationID] = cancel
-	a.cancelMu.Unlock()
-}
-
-func (a *App) unregisterCancel(operationID string) {
-	a.cancelMu.Lock()
-	delete(a.cancelFuncs, operationID)
-	a.cancelMu.Unlock()
 }
 
 // --- Terminal ---------------------------------------------------------------

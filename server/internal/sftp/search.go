@@ -1,12 +1,16 @@
 package sftp
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // DefaultSearchResultLimit mirrors DEFAULT_SEARCH_RESULT_LIMIT in
@@ -15,6 +19,7 @@ const DefaultSearchResultLimit = 200
 
 // SearchInput mirrors contracts.ts's SearchRemoteFilesInput.
 type SearchInput struct {
+	OperationID   string `json:"operationId,omitempty"`
 	RootPath      string `json:"rootPath"`
 	Query         string `json:"query"`
 	CaseSensitive bool   `json:"caseSensitive"`
@@ -37,25 +42,8 @@ type SearchResult struct {
 	Truncated bool          `json:"truncated"`
 }
 
-// ExecFunc runs command on the remote host over an SSH exec channel and
-// returns its full output. This package has no dependency on internal/ssh
-// (kept import-graph-free from that package); app.go supplies this by
-// wrapping internal/ssh.Session.ExecRemoteCommand.
-//
-// Design note (synchronous vs. streaming): ssh-session.ts's
-// searchInFilesWithRipgrep processes ripgrep's JSON-lines output
-// incrementally and can send SIGTERM to the remote process the instant
-// enough matches are found - an early-exit optimization that keeps huge
-// result sets from making ripgrep scan an entire large tree needlessly. A
-// synchronous "run command, get full output back" signature cannot
-// replicate that: ripgrep always runs to completion on the remote host
-// before this package sees any output, and truncation only discards extra
-// matches after the fact. This trades a slower worst case (very large match
-// counts on very large trees) for a much simpler contract. If that turns out
-// to matter, upgrading ExecFunc to a streaming shape (a per-line callback
-// plus a cancel function) is the fix, without needing to change anything
-// else in this file.
-type ExecFunc func(command string) (stdout string, stderr string, exitCode int, err error)
+// RunSearch streams rg output. Returning early from consume closes the SSH channel.
+type RunSearch func(command string, consume func(io.Reader) error) (stderr string, exitCode int, err error)
 
 // fallbackError signals that ripgrep is unavailable/unusable on the remote
 // host and the caller should retry with SearchByScanning. Mirrors
@@ -81,7 +69,10 @@ func IsFallbackError(err error) bool {
 // SearchInFiles mirrors searchInFiles in ssh-session.ts: trims/validates
 // input, tries ripgrep first, and falls back to a pure-SFTP scan when
 // ripgrep is unavailable. Any other ripgrep failure is a hard error.
-func SearchInFiles(client FileSystem, exec ExecFunc, input SearchInput) (SearchResult, error) {
+func SearchInFiles(ctx context.Context, client FileSystem, exec RunSearch, input SearchInput) (SearchResult, error) {
+	if ctx.Err() != nil {
+		return SearchResult{}, ctx.Err()
+	}
 	query := strings.TrimSpace(input.Query)
 	if query == "" {
 		return SearchResult{Query: query, Matches: []SearchMatch{}, Truncated: false}, nil
@@ -99,7 +90,10 @@ func SearchInFiles(client FileSystem, exec ExecFunc, input SearchInput) (SearchR
 		MaxResults:    input.MaxResults,
 	}
 
-	result, err := SearchWithRipgrep(exec, normalized)
+	result, err := searchWithRipgrep(exec, normalized)
+	if ctx.Err() != nil {
+		return SearchResult{}, ctx.Err()
+	}
 	if err == nil {
 		return result, nil
 	}
@@ -107,7 +101,7 @@ func SearchInFiles(client FileSystem, exec ExecFunc, input SearchInput) (SearchR
 		return SearchResult{}, fmt.Errorf("unable to search in %s: %w", rootPath, err)
 	}
 
-	return SearchByScanning(client, normalized)
+	return scanWorkspace(ctx, client, normalized)
 }
 
 // --- ripgrep path -----------------------------------------------------------
@@ -146,77 +140,79 @@ var rgUnavailablePattern = regexp.MustCompile(`(?i)command not found|not found|u
 // when ripgrep is unavailable/unusable on the remote host (exit 127, a
 // command-not-found-shaped stderr, or output that isn't valid JSON); any
 // other failure is a hard error.
-func SearchWithRipgrep(exec ExecFunc, input SearchInput) (SearchResult, error) {
+func searchWithRipgrep(exec RunSearch, input SearchInput) (SearchResult, error) {
 	maxResults := input.MaxResults
 	if maxResults <= 0 {
 		maxResults = DefaultSearchResultLimit
 	}
 
 	command := buildRipgrepSearchCommand(input)
-	stdout, stderr, exitCode, err := exec(command)
-	if err != nil {
-		return SearchResult{}, newFallbackError("Unable to start ripgrep: %v", err)
-	}
-
-	var matches []SearchMatch
+	matches := []SearchMatch{}
 	truncated := false
-
-	for _, rawLine := range strings.Split(stdout, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
-		}
-
-		var payload rgMatchPayload
-		if jsonErr := json.Unmarshal([]byte(line), &payload); jsonErr != nil {
-			return SearchResult{}, newFallbackError("Remote ripgrep does not support JSON output")
-		}
-		if payload.Type != "match" {
-			continue
-		}
-
-		relativePath := payload.Data.Path.Text
-		if relativePath == "" {
-			continue
-		}
-		remotePath := relativePath
-		if !strings.HasPrefix(relativePath, "/") {
-			remotePath = path.Join(input.RootPath, relativePath)
-		}
-
-		lineText := strings.TrimRight(payload.Data.Lines.Text, "\r\n")
-		lineNumber := payload.Data.LineNumber
-		if lineNumber == 0 {
-			lineNumber = 1
-		}
-
-		submatches := payload.Data.Submatches
-		if len(submatches) == 0 {
-			submatches = []rgSubmatch{{Start: 0, End: len(input.Query)}}
-		}
-
-		for _, sub := range submatches {
-			matchLength := sub.End - sub.Start
-			if matchLength < 1 {
-				matchLength = 1
+	stderr, exitCode, err := exec(command, func(reader io.Reader) error {
+		scanner := bufio.NewScanner(reader)
+		scanner.Buffer(make([]byte, 64<<10), 2<<20)
+		for scanner.Scan() {
+			rawLine := scanner.Text()
+			line := strings.TrimSpace(rawLine)
+			if line == "" {
+				continue
 			}
-			matches = append(matches, SearchMatch{
-				Path:    remotePath,
-				Line:    lineNumber,
-				Column:  sub.Start + 1,
-				Preview: buildSearchPreview(lineText, sub.Start, matchLength),
-			})
 
-			if len(matches) >= maxResults {
-				truncated = true
-				break
+			var payload rgMatchPayload
+			if jsonErr := json.Unmarshal([]byte(line), &payload); jsonErr != nil {
+				return newFallbackError("Remote ripgrep does not support JSON output")
+			}
+			if payload.Type != "match" {
+				continue
+			}
+
+			relativePath := payload.Data.Path.Text
+			if relativePath == "" {
+				continue
+			}
+			remotePath := relativePath
+			if !strings.HasPrefix(relativePath, "/") {
+				remotePath = path.Join(input.RootPath, relativePath)
+			}
+
+			lineText := strings.TrimRight(payload.Data.Lines.Text, "\r\n")
+			lineNumber := payload.Data.LineNumber
+			if lineNumber == 0 {
+				lineNumber = 1
+			}
+
+			submatches := payload.Data.Submatches
+			if len(submatches) == 0 {
+				submatches = []rgSubmatch{{Start: 0, End: len(input.Query)}}
+			}
+
+			for _, sub := range submatches {
+				matchLength := sub.End - sub.Start
+				if matchLength < 1 {
+					matchLength = 1
+				}
+				matches = append(matches, SearchMatch{
+					Path:    remotePath,
+					Line:    lineNumber,
+					Column:  editorColumn(lineText, sub.Start),
+					Preview: buildSearchPreview(lineText, sub.Start, matchLength),
+				})
+
+				if len(matches) >= maxResults {
+					truncated = true
+					break
+				}
+			}
+			if truncated {
+				return errEnoughMatches
 			}
 		}
-		if truncated {
-			break
-		}
+		return scanner.Err()
+	})
+	if err != nil && !errors.Is(err, errEnoughMatches) {
+		return SearchResult{}, newFallbackError("ripgrep: %v", err)
 	}
-
 	if truncated {
 		return SearchResult{Query: input.Query, Matches: matches, Truncated: true}, nil
 	}
@@ -239,13 +235,11 @@ func SearchWithRipgrep(exec ExecFunc, input SearchInput) (SearchResult, error) {
 	return SearchResult{}, errors.New(trimmedStderr)
 }
 
-// buildRipgrepSearchCommand mirrors buildRipgrepSearchCommand in
-// ssh-session.ts exactly: same flags, same glob excludes, same
-// case-sensitivity toggle, same quoting.
+// Keep the ripgrep file-size bound aligned with the fallback scanner.
 func buildRipgrepSearchCommand(input SearchInput) string {
 	parts := []string{
 		"rg", "--json", "--line-number", "--column", "--fixed-strings",
-		"--hidden", "--no-ignore", "--no-messages",
+		"--hidden", "--no-ignore", "--no-messages", "--max-filesize", "8M",
 		"--glob", quoteForShell("!.git"),
 		"--glob", quoteForShell("!**/.git/**"),
 	}
@@ -264,15 +258,20 @@ func quoteForShell(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-// buildSearchPreview mirrors buildSearchPreview in ssh-session.ts: a
-// trimmed window of +/-48 characters around the match. Unlike the
-// JS original (which indexes lineText by UTF-16 code unit, ripgrep's own
-// column/submatch offsets are byte offsets into the line), this indexes by
-// byte, which is actually the more correct pairing for ripgrep-sourced
-// matches; SearchByScanning's own matches are also byte-offset-consistent
-// end to end, so there is no mismatch introduced either way. Bounds are
-// clamped defensively since Go slicing panics on out-of-range indices where
-// JS's String.slice silently clamps.
+var errEnoughMatches = errors.New("search limit reached")
+
+// Go and rg return UTF-8 byte offsets, Monaco addresses UTF-16 code units.
+func editorColumn(text string, offset int) int {
+	column := 1
+	for _, r := range text[:max(0, min(len(text), offset))] {
+		column++
+		if r > 0xffff {
+			column++
+		}
+	}
+	return column
+}
+
 func buildSearchPreview(lineText string, startIndex, matchLength int) string {
 	if startIndex < 0 {
 		startIndex = 0
@@ -294,21 +293,22 @@ func buildSearchPreview(lineText string, startIndex, matchLength int) string {
 		previewEnd = previewStart
 	}
 
+	for previewStart < previewEnd && !utf8.RuneStart(lineText[previewStart]) {
+		previewStart++
+	}
+	for previewEnd < len(lineText) && previewEnd > previewStart && !utf8.RuneStart(lineText[previewEnd]) {
+		previewEnd--
+	}
 	return strings.TrimSpace(lineText[previewStart:previewEnd])
 }
 
 // --- SFTP scanning fallback --------------------------------------------------
 
-// SearchByScanning mirrors searchInFilesByScanning in ssh-session.ts: a
-// pure-SFTP recursive walk of rootPath, doing a literal (optionally
-// case-insensitive) substring search line-by-line. It reuses this package's
-// own ReadDir/ReadFile (already SFTP-only, no shell fallback, matching
-// Phase 1's established precedent for this package - see fs.go). The
-// original has no binary-file detection at all: it simply decodes every
-// file as UTF-8 text via readFile and searches it, so this port does the
-// same (Go's ReadFile similarly never errors on non-UTF-8 bytes, it just
-// searches whatever string() produces).
 func SearchByScanning(client FileSystem, input SearchInput) (SearchResult, error) {
+	return scanWorkspace(context.Background(), client, input)
+}
+
+func scanWorkspace(ctx context.Context, client FileSystem, input SearchInput) (SearchResult, error) {
 	maxResults := input.MaxResults
 	if maxResults <= 0 {
 		maxResults = DefaultSearchResultLimit
@@ -319,7 +319,7 @@ func SearchByScanning(client FileSystem, input SearchInput) (SearchResult, error
 		return SearchResult{}, err
 	}
 
-	var matches []SearchMatch
+	matches := []SearchMatch{}
 	truncated := false
 
 	var visit func(remotePath string) error
@@ -329,7 +329,10 @@ func SearchByScanning(client FileSystem, input SearchInput) (SearchResult, error
 			return nil
 		}
 
-		info, statErr := client.Stat(remotePath)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		info, statErr := client.Lstat(remotePath)
 		if statErr != nil {
 			return statErr
 		}
@@ -340,6 +343,9 @@ func SearchByScanning(client FileSystem, input SearchInput) (SearchResult, error
 				return readErr
 			}
 			for _, entry := range entries {
+				if entry.Name == ".git" {
+					continue
+				}
 				if err := visit(entry.Path); err != nil {
 					return err
 				}
@@ -351,14 +357,25 @@ func SearchByScanning(client FileSystem, input SearchInput) (SearchResult, error
 			return nil
 		}
 
+		if !info.Mode().IsRegular() || info.Size() > MaxTextBytes {
+			return nil
+		}
 		content, readErr := ReadFile(client, remotePath)
+		if errors.Is(readErr, ErrTextUnsupported) {
+			return nil
+		}
 		if readErr != nil {
 			return readErr
 		}
 
-		lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-		for lineIndex, lineText := range lines {
-			for _, loc := range re.FindAllStringIndex(lineText, -1) {
+		lineIndex := -1
+		for lineText := range strings.SplitSeq(content, "\n") {
+			lineIndex++
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			lineText = strings.TrimSuffix(lineText, "\r")
+			for _, loc := range re.FindAllStringIndex(lineText, maxResults-len(matches)) {
 				matchLength := loc[1] - loc[0]
 				if matchLength < 1 {
 					matchLength = 1
@@ -366,7 +383,7 @@ func SearchByScanning(client FileSystem, input SearchInput) (SearchResult, error
 				matches = append(matches, SearchMatch{
 					Path:    remotePath,
 					Line:    lineIndex + 1,
-					Column:  loc[0] + 1,
+					Column:  editorColumn(lineText, loc[0]),
 					Preview: buildSearchPreview(lineText, loc[0], matchLength),
 				})
 

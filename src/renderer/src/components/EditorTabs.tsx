@@ -1,3 +1,4 @@
+import type { RemoteFilePayload } from '../../../shared/contracts';
 import { FilePenLine, Save, X } from 'lucide-react';
 
 export interface EditorTabItem {
@@ -7,10 +8,13 @@ export interface EditorTabItem {
   name: string;
   content: string;
   savedContent: string;
+  revision?: string;
+  conflict?: RemoteFilePayload;
+  saveError?: string;
   isSaving: boolean;
   autosaveRevision: number;
   /** Image tabs render a preview instead of the Monaco editor and are read-only. */
-  kind?: 'text' | 'image';
+  kind?: 'text' | 'image' | 'tail';
   imageDataUrl?: string;
   byteLength?: number;
   modifiedAt?: number;
@@ -49,8 +53,8 @@ export function EditorTabs({
     <div className="tab-strip">
       {tabs.map((tab) => {
         const active = tab.id === activeTabId;
-        const isImage = tab.kind === 'image';
-        const dirty = !isImage && tab.content !== tab.savedContent;
+        const readOnly = tab.kind === 'image' || tab.kind === 'tail';
+        const dirty = !readOnly && tab.content !== tab.savedContent;
         const stale = currentConnectionId !== null && currentConnectionId !== tab.connectionId;
 
         return (
@@ -58,11 +62,13 @@ export function EditorTabs({
             <button type="button" className="tab-main" onClick={() => onSelect(tab.id)} title={tab.path}>
               <span className={`tab-status ${dirty ? 'tab-status-dirty' : ''}`}>{dirty ? '*' : ' '}</span>
               <span className="tab-name">{tab.name}</span>
+              {tab.conflict ? <span className="tab-stale">conflict</span> : null}
+              {tab.saveError ? <span className="tab-stale" title={tab.saveError}>save failed</span> : null}
               {stale ? <span className="tab-stale">stale</span> : null}
               {tab.isSaving ? <span className="tab-saving">{autoSaveEnabled ? 'autosaving' : 'saving'}</span> : null}
             </button>
 
-            {isImage ? null : (
+            {readOnly ? null : (
               <button
                 type="button"
                 className="tab-icon-button"

@@ -1,7 +1,9 @@
 package sftp
 
 import (
+	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -18,7 +20,7 @@ func TestBuildRipgrepSearchCommand(t *testing.T) {
 				RootPath: "/home/user/project",
 				Query:    "needle",
 			},
-			want: "rg --json --line-number --column --fixed-strings --hidden --no-ignore --no-messages --glob '!.git' --glob '!**/.git/**' --ignore-case -- 'needle' '/home/user/project'",
+			want: "rg --json --line-number --column --fixed-strings --hidden --no-ignore --no-messages --max-filesize 8M --glob '!.git' --glob '!**/.git/**' --ignore-case -- 'needle' '/home/user/project'",
 		},
 		{
 			name: "case sensitive",
@@ -27,7 +29,7 @@ func TestBuildRipgrepSearchCommand(t *testing.T) {
 				Query:         "Needle",
 				CaseSensitive: true,
 			},
-			want: "rg --json --line-number --column --fixed-strings --hidden --no-ignore --no-messages --glob '!.git' --glob '!**/.git/**' -- 'Needle' '/srv'",
+			want: "rg --json --line-number --column --fixed-strings --hidden --no-ignore --no-messages --max-filesize 8M --glob '!.git' --glob '!**/.git/**' -- 'Needle' '/srv'",
 		},
 		{
 			name: "query with single quote is escaped",
@@ -35,7 +37,7 @@ func TestBuildRipgrepSearchCommand(t *testing.T) {
 				RootPath: "/srv",
 				Query:    "it's",
 			},
-			want: "rg --json --line-number --column --fixed-strings --hidden --no-ignore --no-messages --glob '!.git' --glob '!**/.git/**' --ignore-case -- 'it'\\''s' '/srv'",
+			want: "rg --json --line-number --column --fixed-strings --hidden --no-ignore --no-messages --max-filesize 8M --glob '!.git' --glob '!**/.git/**' --ignore-case -- 'it'\\''s' '/srv'",
 		},
 	}
 
@@ -323,5 +325,38 @@ func TestCompileLiteralQuery(t *testing.T) {
 	}
 	if !reSensitive.MatchString("Needle") {
 		t.Error("case-sensitive query failed to match exact case")
+	}
+}
+
+func SearchWithRipgrep(exec func(string) (string, string, int, error), input SearchInput) (SearchResult, error) {
+	return searchWithRipgrep(func(cmd string, consume func(io.Reader) error) (string, int, error) {
+		out, stderr, exit, err := exec(cmd)
+		if err == nil {
+			err = consume(strings.NewReader(out))
+		}
+		return stderr, exit, err
+	}, input)
+}
+func TestUnicodeSearchColumn(t *testing.T) {
+	text := "中文😀find"
+	if got := editorColumn(text, len("中文😀")); got != 5 {
+		t.Fatalf("UTF-16 column %d", got)
+	}
+}
+
+func TestLimitStopsSearchStream(t *testing.T) {
+	line := `{"type":"match","data":{"path":{"text":"a"},"lines":{"text":"😀中x"},"line_number":1,"submatches":[{"start":7,"end":8}]}}` + "\n"
+	r := strings.NewReader(strings.Repeat(line, 10000))
+	run := func(_ string, consume func(io.Reader) error) (string, int, error) {
+		return "", 0, consume(r)
+	}
+	result, err := SearchInFiles(context.Background(), nil, run, SearchInput{Query: "x", MaxResults: 2})
+	if err != nil || len(result.Matches) != 2 || result.Matches[0].Column != 4 || !result.Truncated || r.Len() == 0 {
+		t.Fatalf("unexpected streaming result: %+v err=%v unread=%d", result, err, r.Len())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := SearchInFiles(ctx, nil, nil, SearchInput{Query: "x"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled search: %v", err)
 	}
 }

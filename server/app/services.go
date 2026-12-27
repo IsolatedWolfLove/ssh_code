@@ -161,7 +161,7 @@ func (a *App) RefreshHostMetrics(id, workspace string) (hostmetrics.Snapshot, er
 	}
 	return hostmetrics.Collect(func(c string) (string, int, error) { r, e := s.ExecRemoteCommand(c); return r.Stdout, r.ExitCode, e }, workspace)
 }
-func remoteExec(s *sshpkg.Session) fs.ExecFunc {
+func remoteExec(s *sshpkg.Session) func(string) (string, string, int, error) {
 	return func(c string) (string, string, int, error) {
 		r, e := s.ExecRemoteCommand(c)
 		return r.Stdout, r.Stderr, r.ExitCode, e
@@ -172,7 +172,13 @@ func (a *App) SearchInFiles(id string, input fs.SearchInput) (fs.SearchResult, e
 	if e != nil {
 		return fs.SearchResult{}, e
 	}
-	return fs.SearchInFiles(s.SFTP(), remoteExec(s), input)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if input.OperationID != "" {
+		a.registerCancel(input.OperationID, cancel)
+		defer a.unregisterCancel(input.OperationID)
+	}
+	return fs.SearchInFiles(ctx, s.SFTP(), s.StreamSearch(ctx), input)
 }
 func (a *App) GetTransferCapabilities(id string) (map[string]bool, error) {
 	s, e := a.manager.Get(id)

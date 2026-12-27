@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- Search saved hosts and recent workspaces, paste SSH addresses or commands into Host, and browse for key and known_hosts files.
+- Keep the connection form usable in small windows and retry encrypted keys with a masked passphrase prompt.
+- Add an explorer toolbar, file name filtering, keyboard navigation, path copying and direct folder navigation.
+- Arrange the editor and terminal beside a full-height explorer. Remember panel sizes and keep terminal sessions open when hidden.
+- Improve keyboard focus in dialogs and fix rendering errors when switching terminals or closing a comparison.
+- Update the Go toolchain to 1.26.12, SFTP to 1.13.13 and the locked frontend tools for the release dependency checks.
+
 ## 1.1.4
 
 - Bind transfers and retries to their original SSH session, retain conflict choices, and verify partial files before resuming.

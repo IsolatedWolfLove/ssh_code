@@ -27,7 +27,7 @@ jobs:
             runner: ubuntu-24.04
             target: deb
           - platform: macos
-            runner: macos-14
+            runner: macos-15
             target: mac
           - platform: windows
             runner: windows-2022

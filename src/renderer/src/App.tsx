@@ -1,6 +1,9 @@
 import { VideoObserverWindow } from './components/VideoObserverWindow';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { Camera, CircleAlert, ExternalLink, PlugZap, RefreshCw, Search, TerminalSquare } from 'lucide-react';
+import { ExternalLink, Info, RefreshCw } from 'lucide-react';
+import { WorkspaceToolbar } from './components/WorkspaceToolbar';
+import { WorkspaceHome } from './components/WorkspaceHome';
+import { useWorkspaceLayout } from './hooks/useWorkspaceLayout';
 import { LaunchScreen, ConnectionDialogs } from './components/Connections';
 import { EditorPanel } from './components/EditorPanel';
 import { FileMenu, FileContextMenu, type FileAction, type TreeMenu } from './components/FileMenus';
@@ -91,6 +94,7 @@ export function App() {
   const pendingWorkspacePathRef = useRef<string | null>(null);
   const terminalPanelRef = useRef<TerminalPanelHandle | null>(null);
 
+  const layout = useWorkspaceLayout(terminalPanelRef);
   const connections = useConnections({ workspacePath, setStatusMessage, onConnected, onDisconnected });
   const {
     session, setReadyWorkspace, connectionForm, connectionStatus, currentConnectionId, setSavedConnections,
@@ -101,7 +105,14 @@ export function App() {
   const connectionDiagnosticLabel = getConnectionDiagnosticLabel(connectionStatus.diagnosticCode);
 
   const editor = useEditorTabs(currentConnectionId, setSelectedTreePath, setStatusMessage, connections.disconnect);
-  const { tabs, activeTab, autoSaveEnabled, setAutoSaveEnabled, openFile, saveActiveTab } = editor;
+  const { tabs, activeTab, saveActiveTab } = editor;
+  const ready = isConnected && fileSystemReady;
+  const profile = connections.savedConnections.find(host => host.id === currentSavedConnectionId);
+  const hostLabel = profile?.displayName || connectionStatus.host || connectionForm.host || 'SSH Studio';
+  const openFile: typeof editor.openFile = (path, location) => {
+    layout.editor.show();
+    return editor.openFile(path, location);
+  };
   const { hostMetrics, hostMetricsError } = useHostMetrics(currentConnectionId, workspacePath);
   const { visionModeActive, visionStreamId, visionModeBusy, stopVisionMode, toggleVisionMode } =
     useVisionMode(currentConnectionId, session, setStatusMessage);
@@ -180,42 +191,31 @@ export function App() {
     );
   }, [connectionStatus, currentConnectionId]);
 
+  const handleKeydown = useStableCallback((event: KeyboardEvent) => {
+    if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+    if (document.querySelector('.dialog-backdrop, .wails-video-overlay')) return;
+    const key = event.key.toLowerCase();
+    if (showConnectionScreen) return;
+    const terminal = event.target instanceof Element && event.target.closest('.xterm');
+    if (key === 's' && !event.shiftKey && !terminal) saveActiveTab();
+    else if (key === 'b' && !event.shiftKey && !terminal) layout.files.toggle();
+    else if (event.code === 'Backquote' || key === '`') {
+      if (event.shiftKey && isConnected) layout.openTerminal(true);
+      else layout.toggleTerminal();
+    } else if (event.shiftKey && key === 'f' && ready) openSearchDialog();
+    else if (event.shiftKey && key === 'p') openQuickCommandsDialog();
+    else if (event.shiftKey && key === 't' && isConnected && currentSavedConnectionId) openTunnelsDialog();
+    else if (event.shiftKey && key === 'o' && ready) openFolderPicker();
+    else if (event.shiftKey && key === 'u' && ready) handleTreeContextMenuAction('upload', getActionDirectoryPath());
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
   useEffect(() => {
-    function handleKeydown(event: KeyboardEvent): void {
-      if (!(event.ctrlKey || event.metaKey)) {
-        return;
-      }
-
-      const key = event.key.toLowerCase();
-      if (key === 's') {
-        event.preventDefault();
-        saveActiveTab();
-        return;
-      }
-
-      if (event.shiftKey && key === 'f' && !showConnectionScreen) {
-        event.preventDefault();
-        setSearchDialogOpen(true);
-        return;
-      }
-
-      if (event.shiftKey && key === 'p' && !showConnectionScreen) {
-        event.preventDefault();
-        setQuickCommandsDialogOpen(true);
-        return;
-      }
-
-      if (event.shiftKey && key === 't' && !showConnectionScreen) {
-        event.preventDefault();
-        openTunnelsDialog();
-      }
-    }
-
-    window.addEventListener('keydown', handleKeydown);
-    return () => {
-      window.removeEventListener('keydown', handleKeydown);
-    };
-  }, [connectionStatus.state, currentSavedConnectionId, saveActiveTab, showConnectionScreen]);
+    window.addEventListener('keydown', handleKeydown, true);
+    return () => window.removeEventListener('keydown', handleKeydown, true);
+  }, [handleKeydown]);
 
   async function initializeRemoteState(
     result: ConnectResult,
@@ -335,7 +335,7 @@ export function App() {
     }
   }
 
-  async function enterDirectory(remotePath: string): Promise<boolean> {
+  const enterDirectory = useStableCallback(async (remotePath: string): Promise<boolean> => {
     const loaded = await refreshDirectory(remotePath, true);
     if (!loaded) {
       return false;
@@ -346,7 +346,7 @@ export function App() {
     setExpandedDirectories(new Set([remotePath]));
     setStatusMessage(`Entered ${remotePath}`);
     return true;
-  }
+  });
 
   async function openNewWindow(): Promise<void> {
 
@@ -448,9 +448,9 @@ export function App() {
     });
   }
 
-  function openFolderPicker(): void {
+  const openFolderPicker = useStableCallback(() => {
     setFolderPickerInitialPath(getActionDirectoryPath());
-  }
+  });
 
   function closeFolderPicker(): void {
     if (folderPickerBusy) {
@@ -603,6 +603,19 @@ export function App() {
 
       setSelectedTreePath(entry.path);
 
+      if (action === 'open-folder' && entry.kind === 'directory') {
+        void enterDirectory(entry.path);
+        return;
+      }
+
+      if (action === 'copy-path') {
+        void api.writeClipboardText(entry.path).then(
+          () => setStatusMessage('Copied ' + entry.path),
+          () => setStatusMessage('Could not copy ' + entry.path),
+        );
+        return;
+      }
+
       if (action === 'upload' && entry.kind === 'directory') {
         void uploadToDirectory(entry.path).catch((error) => {
           setStatusMessage(getErrorMessage(error, `Unable to upload into ${entry.path}`));
@@ -664,237 +677,148 @@ export function App() {
     <div className="app-shell">
       {visionStreamId && Boolean((window as unknown as { go?: unknown }).go) && (
         <div className="wails-video-overlay">
-          <button type="button" onClick={() => void stopVisionMode()}>关闭视频</button>
+          <button type="button" onClick={() => void stopVisionMode()}>Close viewer</button>
           <VideoObserverWindow streamId={visionStreamId} />
         </div>
       )}
-      <header className="topbar">
-        <div className="menu-bar">
-          <div className="menu-bar-left">
-            <div className="product-name">SSH Studio</div>
-            <FileMenu
-              ready={isConnected && fileSystemReady}
-              selectedPath={selectedEntry?.path}
-              directory={getActionDirectoryPath()}
-              canDisconnect={!showConnectionScreen && !busyAction}
-              onAction={handleTreeContextMenuAction}
-              onOpenFolder={openFolderPicker}
-              onNewWindow={openNewWindow}
-              onDisconnect={() => editor.requestClose({ kind: 'disconnect' })}
-            />
-            <button
-              type="button"
-              className="menu-button topbar-tool-button"
-              disabled={!isConnected || !fileSystemReady}
-              onClick={() => {
-                openSearchDialog();
-              }}
-              title="Global Search (Ctrl/Cmd+Shift+F)"
-            >
-              <Search size={13} />
-              <span>Search</span>
-            </button>
-            <button
-              type="button"
-              className="menu-button topbar-tool-button"
-              onClick={() => {
-                openQuickCommandsDialog();
-              }}
-              title="Quick Commands (Ctrl/Cmd+Shift+P)"
-            >
-              <TerminalSquare size={13} />
-              <span>Commands</span>
-            </button>
-            <button
-              type="button"
-              className="menu-button topbar-tool-button"
-              disabled={!isConnected || !currentSavedConnectionId}
-              onClick={() => {
-                openTunnelsDialog();
-              }}
-              title="Tunnels (Ctrl/Cmd+Shift+T)"
-            >
-              <PlugZap size={13} />
-              <span>Tunnels</span>
-            </button>
-            <button
-              type="button"
-              className={`menu-button topbar-tool-button vision-mode-button${visionModeActive ? ' vision-mode-active' : ''}`}
-              disabled={!isConnected || visionModeBusy}
-              onClick={() => {
-                void toggleVisionMode();
-              }}
-              title="开启后会在远程主机上启动虚拟显示，并向所有已打开终端注入 DISPLAY 环境变量，无需修改视觉代码本身"
-            >
-              <Camera size={13} />
-              <span>{visionModeActive ? '停止视觉观测' : '视觉观测'}</span>
-            </button>
-          </div>
-
-          <div className="menu-bar-center" title={workspacePath}>
-            {isConnected ? workspaceName : 'No folder open'}
-          </div>
-        </div>
-
-        <div className="status-cluster">
-          {isConnected ? <HostMetricsBar snapshot={hostMetrics} error={hostMetricsError} /> : null}
-          <span className={`state-badge state-${connectionStatus.state}`}>{connectionStatus.state}</span>
-          {connectionDiagnosticLabel ? <span className="status-diagnostic">{connectionDiagnosticLabel}</span> : null}
-          <span className="status-text">{statusMessage}</span>
-          {reconnectTarget && !isConnected ? (
-            <button
-              type="button"
-              className="status-action-button"
-              onClick={() => {
-                void reconnect();
-              }}
-              disabled={reconnectBusy || busyAction !== null}
-              title={connectionStatus.recoveryHint ?? 'Reconnect using the last saved connection'}
-            >
-              {reconnectBusy ? <RefreshCw className="spin" size={14} /> : <RefreshCw size={14} />}
-              <span>Reconnect</span>
-            </button>
-          ) : null}
-        </div>
-      </header>
-
       {showConnectionScreen ? (
-        <LaunchScreen
-          connections={connections}
-          statusMessage={statusMessage}
-          onDisconnect={() => editor.requestClose({ kind: 'disconnect' })}
-        />
+        <LaunchScreen connections={connections} statusMessage={statusMessage} onNewWindow={openNewWindow}
+          onCommands={openQuickCommandsDialog} onDismiss={() => setStatusMessage('')} />
       ) : (
-      <PanelGroup direction="vertical" className="app-panels">
-        {connectionStatus.state !== 'connected' ? (
-          <section className="connection-banner">
-            <div className="connection-banner-copy">
-              <strong>{connectionDiagnosticLabel ?? connectionStatus.state}</strong>
-              <span>{connectionStatus.recoveryHint ?? statusMessage}</span>
-            </div>
-            <div className="connection-banner-actions">
-              {connectionStatus.authUrl ? (
-                <button
-                  type="button"
-                  className="secondary-button connection-banner-action"
-                  onClick={() => {
-                    void api.openExternal(connectionStatus.authUrl!);
-                  }}
-                  disabled={busyAction !== null}
-                >
-                  <ExternalLink size={16} />
-                  <span>Open Login Link</span>
-                </button>
-              ) : null}
-              {reconnectTarget ? (
-                <button
-                  type="button"
-                  className="primary-button connection-banner-action"
-                  onClick={() => {
-                    void reconnect();
-                  }}
-                  disabled={reconnectBusy || busyAction !== null}
-                >
-                  {reconnectBusy ? <RefreshCw className="spin" size={16} /> : <RefreshCw size={16} />}
-                  <span>Reconnect</span>
-                </button>
-              ) : null}
-            </div>
-          </section>
-        ) : null}
-        <Panel defaultSize={72} minSize={46}>
-          <PanelGroup direction="horizontal">
-            <Panel defaultSize={18} minSize={14} maxSize={24}>
-              <aside className="sidebar">
-                <div className="sidebar-toolbar">
-                  <div className="section-heading">
-                    <span>{workspaceName}</span>
-                    <label className="toggle-row" title="Auto save changes after a short delay">
-                      <input
-                        type="checkbox"
-                        checked={autoSaveEnabled}
-                        onChange={(event) => {
-                          setAutoSaveEnabled(event.target.checked);
-                        }}
-                      />
-                      <span>Auto Save</span>
-                    </label>
-                  </div>
-                </div>
-
-                <FileTree
-                  workspacePath={workspacePath}
-                  entriesByDirectory={entriesByDirectory}
-                  expandedDirectories={expandedDirectories}
-                  loadingDirectories={loadingDirectories}
-                  activeFilePath={activeTab?.path ?? null}
-                  selectedPath={selectedTreePath}
-                  onSelectPath={handleSelectTreePath}
-                  onToggleDirectory={handleToggleDirectory}
-                  onOpenFile={handleOpenFile}
-                  onRefreshDirectory={handleRefreshDirectory}
-                  onOpenContextMenu={handleOpenTreeContextMenu}
-                />
-                {!fileSystemReady ? (
-                  <div className="sidebar-overlay">
-                    <RefreshCw className={connectionStatus.filesystemState === 'loading' ? 'spin' : ''} size={16} />
-                    <span>{getFileSystemStatusText(connectionStatus.filesystemState)}</span>
-                  </div>
-                ) : null}
-              </aside>
-            </Panel>
-
-            <PanelResizeHandle className="panel-handle panel-handle-vertical" />
-
-            <Panel minSize={30}>
-              <EditorPanel editor={editor} currentConnectionId={currentConnectionId} />
-            </Panel>
-          </PanelGroup>
-        </Panel>
-
-        <PanelResizeHandle className="panel-handle panel-handle-horizontal" />
-
-        <Panel defaultSize={28} minSize={16}>
-          <TerminalPanel
-            ref={terminalPanelRef}
-            connectionStatus={connectionStatus}
-            workspacePath={workspacePath}
-            onStatusMessage={setStatusMessage}
-          />
-        </Panel>
-      </PanelGroup>
-      )}
-
-      <footer className="statusbar">
-        <div className="statusbar-section">
-          <CircleAlert size={14} />
-          <span>{statusMessage}</span>
-        </div>
-        <TransferStatus transfers={transfers} />
-        <div className="statusbar-section">
-          <span>{getFileSystemStatusText(connectionStatus.filesystemState)}</span>
-        </div>
-        <div className="statusbar-section">
-          <span>{autoSaveEnabled ? 'Auto Save On' : 'Auto Save Off'}</span>
-        </div>
-        {tabs.some(tab => tab.kind === 'text') ? (
-          <Suspense fallback={null}>
-            <LanguageStatus
-              connectionId={currentConnectionId}
-              connected={isConnected}
-              workspacePath={workspacePath}
-              tabs={tabs}
-              onOpenLocation={onOpenLocation}
+        <>
+          <WorkspaceToolbar
+            host={hostLabel} connected={isConnected} ready={ready} busy={!!busyAction} layout={layout}
+            canTunnel={isConnected && !!currentSavedConnectionId} activeTunnels={activeTunnelCount}
+            observing={visionModeActive} visionBusy={visionModeBusy} onVision={toggleVisionMode}
+            onSearch={openSearchDialog} onCommands={openQuickCommandsDialog} onTunnels={openTunnelsDialog}
+            onNewWindow={openNewWindow} onDisconnect={() => editor.requestClose({ kind: 'disconnect' })}
+          >
+            <FileMenu
+              ready={ready} selectedPath={selectedEntry?.path} directory={getActionDirectoryPath()}
+              canDisconnect={!busyAction} onAction={handleTreeContextMenuAction} onOpenFolder={openFolderPicker}
+              onNewWindow={openNewWindow} onDisconnect={() => editor.requestClose({ kind: 'disconnect' })}
             />
-          </Suspense>
-        ) : null}
-        <div className="statusbar-section">
-          <span>{activeTunnelCount} tunnel{activeTunnelCount === 1 ? '' : 's'} active</span>
-        </div>
-        <div className="statusbar-section">
-          <span>{activeTab ? activeTab.path : 'No active file'}</span>
-        </div>
-      </footer>
+          </WorkspaceToolbar>
+          {connectionStatus.state !== 'connected' ? (
+            <section className="connection-banner">
+              <div className="connection-banner-copy">
+                <strong>{connectionDiagnosticLabel ?? connectionStatus.state}</strong>
+                <span>{connectionStatus.recoveryHint ?? statusMessage}</span>
+              </div>
+              <div className="connection-banner-actions">
+                {connectionStatus.authUrl ? (
+                  <button
+                    type="button"
+                    className="secondary-button connection-banner-action"
+                    onClick={() => {
+                      void api.openExternal(connectionStatus.authUrl!);
+                    }}
+                    disabled={busyAction !== null}
+                  >
+                    <ExternalLink size={16} />
+                    <span>Open Login Link</span>
+                  </button>
+                ) : null}
+                {reconnectTarget ? (
+                  <button
+                    type="button"
+                    className="primary-button connection-banner-action"
+                    onClick={() => {
+                      void reconnect();
+                    }}
+                    disabled={reconnectBusy || busyAction !== null}
+                  >
+                    {reconnectBusy ? <RefreshCw className="spin" size={16} /> : <RefreshCw size={16} />}
+                    <span>Reconnect</span>
+                  </button>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
+          <div className="workspace-wrap">
+            <PanelGroup direction="horizontal" autoSaveId="ssh-studio-horizontal">
+              <Panel {...layout.files.props} id="explorer" order={1} defaultSize={23} minSize={16} maxSize={48}>
+                <aside className="sidebar" inert={layout.files.hidden}>
+                  {ready ? (
+                    <FileTree
+                      key={workspacePath}
+                      onFolder={openFolderPicker}
+                      onEnter={enterDirectory}
+                      onRefresh={handleRefreshDirectory}
+                      directory={getActionDirectoryPath()}
+                      workspacePath={workspacePath}
+                      entriesByDirectory={entriesByDirectory}
+                      expandedDirectories={expandedDirectories}
+                      loadingDirectories={loadingDirectories}
+                      activeFilePath={activeTab?.path ?? null}
+                      selectedPath={selectedTreePath}
+                      onSelectPath={handleSelectTreePath}
+                      onToggleDirectory={handleToggleDirectory}
+                      onOpenFile={handleOpenFile}
+                      onAction={handleTreeContextMenuAction}
+                      onOpenContextMenu={handleOpenTreeContextMenu}
+                    />
+                  ) : (
+                    <div className="sidebar-overlay">
+                      <RefreshCw className={connectionStatus.filesystemState === 'loading' ? 'spin' : ''} size={16} />
+                      <span>{getFileSystemStatusText(connectionStatus.filesystemState)}</span>
+                    </div>
+                  )}
+                </aside>
+              </Panel>
+              <PanelResizeHandle className="panel-handle panel-handle-vertical" />
+              <Panel id="working-area" order={2} minSize={40}>
+                <PanelGroup direction="vertical" autoSaveId="ssh-studio-vertical">
+                  <Panel {...layout.editor.props} id="editor" order={1} defaultSize={65} minSize={22}>
+                    <div className="panel-contents" inert={layout.editor.hidden}>
+                      <EditorPanel editor={editor} currentConnectionId={currentConnectionId}>
+                        <WorkspaceHome path={workspacePath} ready={ready} connected={isConnected}
+                          onFolder={openFolderPicker} onSearch={openSearchDialog}
+                          onUpload={() => handleTreeContextMenuAction('upload', getActionDirectoryPath())}
+                          onTerminal={() => layout.openTerminal(true)} />
+                      </EditorPanel>
+                    </div>
+                  </Panel>
+                  <PanelResizeHandle className="panel-handle panel-handle-horizontal" />
+                  <Panel {...layout.shell.props} id="terminal" order={2} defaultSize={35} minSize={20}>
+                    <div className="panel-contents" inert={layout.shell.hidden}>
+                      <TerminalPanel
+                        ref={terminalPanelRef}
+                        connectionStatus={connectionStatus}
+                        workspacePath={workspacePath}
+                        onStatusMessage={setStatusMessage}
+                        maximized={layout.editor.hidden}
+                        onToggleMaximize={layout.editor.toggle}
+                        onHide={layout.shell.hide}
+                      />
+                    </div>
+                  </Panel>
+                </PanelGroup>
+              </Panel>
+            </PanelGroup>
+          </div>
+
+          <footer className="statusbar">
+            <div className="statusbar-section" role="status">
+              <Info size={14} />
+              <span className="status-text" title={statusMessage}>{statusMessage}</span>
+            </div>
+            <TransferStatus transfers={transfers} />
+            {tabs.some(tab => tab.kind === 'text') ? (
+              <Suspense fallback={null}>
+                <LanguageStatus
+                  connectionId={currentConnectionId}
+                  connected={isConnected}
+                  workspacePath={workspacePath}
+                  tabs={tabs}
+                  onOpenLocation={onOpenLocation}
+                />
+              </Suspense>
+            ) : null}
+            {isConnected && <HostMetricsBar snapshot={hostMetrics} error={hostMetricsError} />}
+          </footer>
+        </>
+      )}
 
       {entryDialog && entryDialogMeta ? (
         <EntryDialog
@@ -944,7 +868,10 @@ export function App() {
           workspacePath={workspacePath}
           onAddCommand={addQuickCommand}
           onDeleteCommand={deleteQuickCommand}
-          onRunCommand={runQuickCommand}
+          onRunCommand={command => {
+            layout.shell.show();
+            runQuickCommand(command);
+          }}
           onClose={() => {
             setQuickCommandsDialogOpen(false);
           }}

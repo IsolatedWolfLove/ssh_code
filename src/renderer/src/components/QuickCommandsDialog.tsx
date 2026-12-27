@@ -1,3 +1,4 @@
+import { Modal } from './Modal';
 import { Play, Plus, TerminalSquare, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
@@ -46,19 +47,6 @@ export function QuickCommandsDialog({
     };
   }, []);
 
-  useEffect(() => {
-    function handleKeydown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    }
-
-    window.addEventListener('keydown', handleKeydown);
-    return () => {
-      window.removeEventListener('keydown', handleKeydown);
-    };
-  }, [onClose]);
-
   function submitCommand(): void {
     const normalizedCommand = commandText.trim();
     if (normalizedCommand === '') {
@@ -75,108 +63,99 @@ export function QuickCommandsDialog({
   }
 
   return (
-    <div
-      className="dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <div className="dialog-card quick-command-dialog-card" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="dialog-header">
-          <div>
-            <h2 id={titleId}>Quick Commands</h2>
-            <p>{workspacePath}</p>
-          </div>
-          <button
-            type="button"
-            className="icon-button dialog-close-button"
-            aria-label="Close quick commands"
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
+    <Modal labelledBy={titleId} className="quick-command-dialog-card" onDismiss={onClose}>
+      <div className="dialog-header">
+        <div>
+          <h2 id={titleId}>Quick Commands</h2>
+          <p>{workspacePath}</p>
         </div>
-
-        <div className="quick-command-list">
-          {commands.length > 0 ? (
-            commands.map((command) => (
-              <div key={command.id} className="quick-command-row">
-                <button
-                  type="button"
-                  className="quick-command-run"
-                  disabled={!isConnected}
-                  onClick={() => {
-                    onRunCommand(command);
-                  }}
-                  title={command.command}
-                >
-                  <Play size={15} />
-                  <span className="quick-command-copy">
-                    <strong>{command.name}</strong>
-                    <span>{command.command}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="icon-button quick-command-delete"
-                  title={`Delete ${command.name}`}
-                  onClick={() => {
-                    onDeleteCommand(command.id);
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            ))
-          ) : (
-            <div className="quick-command-empty">
-              <TerminalSquare size={20} />
-              <span>No quick commands yet</span>
-            </div>
-          )}
-        </div>
-
-        <div className="quick-command-form">
-          <label className="dialog-field">
-            <span>Name</span>
-            <input
-              ref={nameInputRef}
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-              }}
-              placeholder="Build vision"
-            />
-          </label>
-          <label className="dialog-field">
-            <span>Command</span>
-            <textarea
-              value={commandText}
-              onChange={(event) => {
-                setCommandText(event.target.value);
-              }}
-              onKeyDown={(event) => {
-                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                  event.preventDefault();
-                  submitCommand();
-                }
-              }}
-              placeholder="catkin_make -DCMAKE_BUILD_TYPE=Release"
-            />
-          </label>
-          <button
-            type="button"
-            className="primary-button quick-command-add"
-            disabled={commandText.trim() === ''}
-            onClick={submitCommand}
-          >
-            <Plus size={16} />
-            <span>Add Command</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          className="icon-button dialog-close-button"
+          aria-label="Close quick commands"
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
       </div>
-    </div>
+
+      <div className="quick-command-list">
+        {commands.length > 0 ? (
+          commands.map((command) => (
+            <div key={command.id} className="quick-command-row">
+              <button
+                type="button"
+                className="quick-command-run"
+                disabled={!isConnected}
+                onClick={() => {
+                  onRunCommand(command);
+                }}
+                title={command.command}
+              >
+                <Play size={15} />
+                <span className="quick-command-copy">
+                  <strong>{command.name}</strong>
+                  <span>{command.command}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="icon-button quick-command-delete"
+                title={`Delete ${command.name}`}
+                onClick={() => {
+                  onDeleteCommand(command.id);
+                }}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))
+        ) : (
+          <div className="quick-command-empty">
+            <TerminalSquare size={20} />
+            <span>No quick commands yet</span>
+          </div>
+        )}
+      </div>
+
+      <div className="quick-command-form">
+        <label className="dialog-field">
+          <span>Name</span>
+          <input
+            ref={nameInputRef}
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+            }}
+            placeholder="Build vision"
+          />
+        </label>
+        <label className="dialog-field">
+          <span>Command</span>
+          <textarea
+            value={commandText}
+            onChange={(event) => {
+              setCommandText(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                event.preventDefault();
+                submitCommand();
+              }
+            }}
+            placeholder="catkin_make -DCMAKE_BUILD_TYPE=Release"
+          />
+        </label>
+        <button
+          type="button"
+          className="primary-button quick-command-add"
+          disabled={commandText.trim() === ''}
+          onClick={submitCommand}
+        >
+          <Plus size={16} />
+          <span>Add Command</span>
+        </button>
+      </div>
+    </Modal>
   );
 }

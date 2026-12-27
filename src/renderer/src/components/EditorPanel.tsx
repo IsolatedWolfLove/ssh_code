@@ -1,5 +1,5 @@
-import { FolderSearch, RefreshCw } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
 import type { useEditorTabs } from '../hooks/useEditorTabs';
 import { detectLanguage } from '../lib/workspace';
 import { EditorTabs } from './EditorTabs';
@@ -32,7 +32,8 @@ function LogTail({ content, onRefresh }: { content: string; onRefresh: () => voi
   );
 }
 
-export function EditorPanel({ editor, currentConnectionId }: {
+export function EditorPanel({ editor, currentConnectionId, children }: {
+  children: ReactNode;
   editor: ReturnType<typeof useEditorTabs>;
   currentConnectionId: string | null;
 }) {
@@ -43,17 +44,23 @@ export function EditorPanel({ editor, currentConnectionId }: {
   } = editor;
   return (
     <section className="editor-panel">
-      <EditorTabs
-        tabs={tabs}
-        activeTabId={activeTabId}
-        currentConnectionId={currentConnectionId}
-        autoSaveEnabled={autoSaveEnabled}
-        onSelect={setActiveTabId}
-        onClose={id => editor.requestClose({ kind: 'tab', id })}
-        onSave={(tabId) => {
-          void saveTab(tabId);
-        }}
-      />
+      {tabs.length > 0 && <div className="editor-toolbar">
+        <EditorTabs
+          tabs={tabs}
+          activeTabId={activeTabId}
+          currentConnectionId={currentConnectionId}
+          autoSaveEnabled={autoSaveEnabled}
+          onSelect={setActiveTabId}
+          onClose={id => editor.requestClose({ kind: 'tab', id })}
+          onSave={(tabId) => {
+            void saveTab(tabId);
+          }}
+        />
+        <label className="toggle-row auto-save" title="Save changes after a short delay">
+          <input type="checkbox" checked={autoSaveEnabled} onChange={event => setAutoSaveEnabled(event.target.checked)} />
+          Auto save
+        </label>
+      </div>}
 
       <div className="editor-surface">
         {activeTab?.kind === 'tail' ? (
@@ -82,13 +89,7 @@ export function EditorPanel({ editor, currentConnectionId }: {
               onChange={updateActiveTabContent}
             />
           </Suspense>
-        ) : (
-          <div className="editor-empty">
-            <FolderSearch size={28} />
-            <h2>No file open</h2>
-            <p>Choose a remote file from the left pane to start editing.</p>
-          </div>
-        )}
+        ) : isLoadingFile ? <EditorLoading spinning /> : children}
       </div>
     </section>
   );

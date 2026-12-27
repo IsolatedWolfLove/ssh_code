@@ -1,0 +1,362 @@
+.terminal-panel {
+  container-type: size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--bg-terminal);
+}
+.terminal-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 0 15px;
+  min-height: 43px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg-panel);
+}
+.terminal-summary, .terminal-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.terminal-toolbar { grid-column: 3; gap: 1px; }
+.terminal-summary svg { color: var(--accent); }
+.terminal-tab-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+}
+@container (max-width: 630px) {
+  .terminal-summary .terminal-persist-badge { display: none; }
+}
+@container (max-width: 480px) {
+  .terminal-summary span { display: none; }
+  .terminal-toolbar .icon-button { width: 26px; }
+  .terminal-bar { gap: 4px; padding-inline: 6px; }
+}
+.terminal-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 200px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.terminal-tab-active {
+  border-color: rgba(134, 158, 255, 0.28);
+  background: rgba(134, 158, 255, 0.08);
+}
+
+.terminal-tab-visible {
+  box-shadow: inset 0 0 0 1px rgba(134, 158, 255, 0.08);
+}
+
+.terminal-tab-main,
+.terminal-tab-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.terminal-tab-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  padding: 0 9px;
+  height: 28px;
+  color: var(--text-secondary);
+}
+
+.terminal-tab-active .terminal-tab-main {
+  color: var(--text-primary);
+}
+
+.terminal-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-tab-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(134, 158, 255, 0.14);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.terminal-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 2px;
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+
+.terminal-tab-close:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.terminal-empty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
+  min-height: 0;
+  height: 100%;
+  padding: 6px;
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+}
+
+.terminal-empty p {
+  margin: 0;
+}
+
+.terminal-empty-button {
+  flex: none;
+}
+
+.terminal-split-group,
+.terminal-pane-shell,
+.terminal-instance {
+  min-height: 0;
+  height: 100%;
+}
+
+.terminal-split-group {
+  overflow: hidden;
+}
+
+.terminal-pane-shell {
+  padding: 6px 8px;
+}
+
+.terminal-instance {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.terminal-split-group .terminal-instance-active {
+  border-color: rgba(134, 158, 255, 0.24);
+  box-shadow: 0 0 0 1px rgba(134, 158, 255, 0.08);
+}
+
+.terminal-surface {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-terminal);
+}
+
+.terminal-context-menu {
+  position: absolute;
+  z-index: 30;
+  display: grid;
+  width: 148px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #121b25;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+}
+
+.terminal-context-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.terminal-context-menu button:hover:not(:disabled) {
+  background: rgba(134, 158, 255, 0.12);
+  color: var(--accent);
+}
+
+.terminal-context-menu button:disabled {
+  color: var(--text-muted);
+  opacity: 0.45;
+}
+
+.terminal-context-menu kbd {
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+}
+
+.terminal-pane-status {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 120, 110, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 120, 110, 0.12);
+  color: #ffb7b0;
+  font-size: 0.6875rem;
+}
+
+/* Persistent terminal sessions (tmux/screen) */
+.terminal-persist-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: none;
+}
+
+.terminal-persist-on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.terminal-persist-off {
+  background: rgba(255, 179, 71, 0.14);
+  color: var(--warning);
+}
+
+.terminal-tab-persist-icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.terminal-session-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.terminal-toolbar-button-open {
+  border-color: rgba(134, 158, 255, 0.4);
+  background: rgba(134, 158, 255, 0.08);
+}
+
+.terminal-session-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: min(300px, 90cqw);
+  right: -110px;
+  max-height: calc(100cqh - 47px);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--bg-panel-elevated);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+}
+
+.terminal-session-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+}
+
+.terminal-session-empty {
+  margin: 0;
+  padding: 12px 4px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.terminal-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.terminal-session-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+}
+
+.terminal-session-item:hover {
+  background: var(--bg-hover);
+}
+
+.terminal-session-attach,
+.terminal-session-kill {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.terminal-session-attach {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 8px;
+  text-align: left;
+}
+
+.terminal-session-attach:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.terminal-session-name {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-session-meta {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+}
+
+.terminal-session-kill {
+  flex: none;
+  padding: 6px 8px;
+  color: var(--text-muted);
+}
+
+.terminal-session-kill:hover {
+  color: var(--danger);
+}

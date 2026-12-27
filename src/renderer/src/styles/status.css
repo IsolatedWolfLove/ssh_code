@@ -1,0 +1,455 @@
+.status-action-button,
+.status-inline-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  font-size: var(--small);
+}
+
+.status-inline-button {
+  height: 22px;
+  padding: 0 6px;
+}
+
+.statusbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  min-height: 32px;
+  border-top: 1px solid var(--line-soft);
+  background: rgba(7, 11, 17, 0.94);
+  color: var(--text-secondary);
+  font-size: var(--small);
+}
+
+.statusbar > .statusbar-section:first-child {
+  flex: 1 1 180px;
+}
+
+.statusbar-section {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.statusbar-section span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusbar-file-op {
+  flex: 0 0 auto;
+  max-width: min(44vw, 480px);
+}
+
+.download-queue-control {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.statusbar-queue-button {
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.statusbar-queue-button:hover {
+  color: var(--text-primary);
+}
+
+.download-queue-popover {
+  position: fixed;
+  right: 10px;
+  bottom: 39px;
+  z-index: 20;
+  width: min(460px, calc(100vw - 24px));
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: #101722;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+.download-queue-heading {
+  margin-bottom: 8px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.download-queue-list {
+  display: grid;
+  gap: 8px;
+}
+
+.download-queue-group {
+  min-width: 0;
+}
+
+.download-queue-group summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.download-queue-group-items {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0 14px;
+  color: var(--text-secondary);
+}
+
+.download-queue-group-items span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.download-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.download-queue-item-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.download-queue-path {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusbar-file-operations {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.statusbar-file-operations::-webkit-scrollbar {
+  display: none;
+}
+
+.statusbar-file-op-failed {
+  color: #ffb7b0;
+}
+
+.statusbar-file-op-completed {
+  color: #9cf7f0;
+}
+
+.statusbar-file-op-canceled {
+  color: #f0d68c;
+}
+
+.statusbar-transfer {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.statusbar-transfer-bar {
+  flex: 0 0 auto;
+  width: 120px;
+  height: 6px;
+  border: none;
+  border-radius: 3px;
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.statusbar-transfer-bar::-webkit-progress-bar {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+}
+
+.statusbar-transfer-bar::-webkit-progress-value {
+  background-color: #6cc7ff;
+  border-radius: 3px;
+  transition: width 0.2s ease;
+}
+
+.statusbar-transfer-bar::-moz-progress-bar {
+  background-color: #6cc7ff;
+  border-radius: 3px;
+}
+
+.statusbar-transfer-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Remote host metrics */
+.metrics-strip-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.metrics-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--small);
+  cursor: pointer;
+}
+
+.metrics-strip:hover,
+.metrics-strip-open {
+  border-color: rgba(134, 158, 255, 0.4);
+  background: rgba(134, 158, 255, 0.06);
+}
+
+.metrics-strip-error,
+.metrics-strip-idle {
+  cursor: default;
+  color: var(--text-muted);
+}
+
+.metrics-strip-error {
+  color: var(--warning);
+}
+
+.metrics-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.metrics-chip-muted {
+  color: var(--text-muted);
+}
+
+.metrics-chip-alert {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.metrics-panel {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: min(400px, calc(100vw - 24px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--bg-panel-elevated);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.46);
+}
+
+.metrics-panel-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  color: var(--warning);
+  font-size: var(--small);
+}
+
+.metrics-panel-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--small);
+}
+
+.metrics-panel-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.metrics-gpu-row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.metrics-gpu-row:last-of-type {
+  border-bottom: 0;
+}
+
+.metrics-gpu-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.metrics-gpu-index {
+  flex: none;
+  color: var(--text-primary);
+  font-size: var(--small);
+  font-weight: 600;
+}
+
+.metrics-gpu-name {
+  overflow: hidden;
+  flex: 1;
+  color: var(--text-muted);
+  font-size: var(--small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metrics-gpu-temp,
+.metrics-gpu-power {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--small);
+}
+
+.metrics-gpu-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.metrics-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.metrics-meter-label {
+  flex: none;
+  width: 30px;
+  color: var(--text-muted);
+  font-size: var(--small);
+}
+
+.metrics-meter-value {
+  flex: none;
+  min-width: 106px;
+  color: var(--text-secondary);
+  font-size: var(--small);
+  text-align: right;
+}
+
+.metrics-bar-track {
+  flex: 1;
+  height: 6px;
+  min-width: 0;
+  border-radius: 999px;
+  background: rgba(154, 178, 199, 0.14);
+  overflow: hidden;
+}
+
+.metrics-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 240ms ease;
+}
+
+.metrics-bar-fill-idle {
+  background: rgba(154, 178, 199, 0.5);
+}
+
+.metrics-bar-fill-busy {
+  background: var(--accent);
+}
+
+.metrics-bar-fill-full {
+  background: var(--warning);
+}
+
+.metrics-gpu-processes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.metrics-gpu-processes li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--small);
+}
+
+.metrics-process-pid {
+  flex: none;
+  width: 52px;
+  color: var(--text-muted);
+  font-family: "IBM Plex Mono", monospace;
+}
+
+.metrics-process-name {
+  overflow: hidden;
+  flex: 1;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metrics-process-memory {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.metrics-gpu-idle {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: var(--small);
+}
+
+.statusbar > .statusbar-section:first-child { min-width: 45px; }
+.statusbar > .statusbar-section:first-child svg { color: var(--accent); }
+.statusbar-file-operations .status-inline-button { flex: none; }
+.statusbar-queue-button { color: var(--accent); }
+@media (max-width: 1080px) {
+  .metrics-strip .metrics-chip:nth-child(n+3) { display: none; }
+  .statusbar { gap: 8px; }
+}
+@media (max-width: 820px) {
+  .metrics-strip .metrics-chip span, .metrics-strip .metrics-chip:nth-child(n+2),
+  .metrics-strip-idle span, .metrics-strip-error span { display: none; }
+}

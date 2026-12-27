@@ -1,3 +1,4 @@
+import { Modal } from './Modal';
 import {
   ChevronRight,
   Folder,
@@ -8,7 +9,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import type { RemoteDirectoryEntry } from '../../../shared/contracts';
 
@@ -71,7 +72,14 @@ export function FolderPickerDialog({
   onConfirm,
 }: FolderPickerDialogProps) {
   const titleId = useId();
+  const addressField = useRef<HTMLInputElement>(null);
+  const breadcrumbs = useRef<HTMLElement>(null);
+  useEffect(() => { addressField.current?.focus(); }, []);
   const [currentPath, setCurrentPath] = useState(() => normalizeRemotePath(initialPath));
+  const [address, setAddress] = useState(currentPath);
+  useEffect(() => {
+    if (breadcrumbs.current) breadcrumbs.current.scrollLeft = breadcrumbs.current.scrollWidth;
+  }, [currentPath]);
   const [entries, setEntries] = useState<RemoteDirectoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -122,165 +130,152 @@ export function FolderPickerDialog({
     };
   }, [currentPath, onReadDirectory, reloadKey]);
 
-  useEffect(() => {
-    function handleKeydown(event: KeyboardEvent): void {
-      if (event.key === 'Escape' && !isBusy) {
-        onCancel();
-      }
-    }
-
-    window.addEventListener('keydown', handleKeydown);
-    return () => {
-      window.removeEventListener('keydown', handleKeydown);
-    };
-  }, [isBusy, onCancel]);
-
   function enterPath(remotePath: string): void {
     if (isBusy || loading) {
       return;
     }
 
-    setCurrentPath(normalizeRemotePath(remotePath));
+    const path = normalizeRemotePath(remotePath);
+    setAddress(path);
+    if (currentPath === path) setReloadKey(key => key + 1);
+    else setCurrentPath(path);
   }
 
   return (
-    <div
-      className="dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !isBusy) {
-          onCancel();
-        }
-      }}
-    >
-      <div className="dialog-card folder-picker-card" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="dialog-header">
-          <div>
-            <h2 id={titleId}>Open Folder</h2>
-            <p>{currentPath}</p>
-          </div>
-          <button
-            type="button"
-            className="icon-button dialog-close-button"
-            aria-label="Close dialog"
-            onClick={onCancel}
-            disabled={isBusy}
-          >
-            <X size={16} />
-          </button>
+    <Modal labelledBy={titleId} className="folder-picker-card" onDismiss={isBusy ? undefined : onCancel}>
+      <div className="dialog-header">
+        <div>
+          <h2 id={titleId}>Open Folder</h2>
+          <p>Browse the server or enter an absolute path.</p>
         </div>
+        <button
+          type="button"
+          className="icon-button dialog-close-button"
+          aria-label="Close dialog"
+          onClick={onCancel}
+          disabled={isBusy}
+        >
+          <X size={16} />
+        </button>
+      </div>
 
-        <div className="folder-picker-toolbar">
-          <button
-            type="button"
-            className="icon-button folder-picker-tool-button"
-            onClick={() => {
-              if (parentPath) {
-                enterPath(parentPath);
-              }
-            }}
-            disabled={!parentPath || isBusy || loading}
-            title="Parent folder"
-            aria-label="Parent folder"
-          >
-            <MoveUp size={16} />
-          </button>
-          <button
-            type="button"
-            className="icon-button folder-picker-tool-button"
-            onClick={() => {
-              enterPath(normalizedHomePath);
-            }}
-            disabled={currentPath === normalizedHomePath || isBusy || loading}
-            title="Home folder"
-            aria-label="Home folder"
-          >
-            <Home size={16} />
-          </button>
-          <button
-            type="button"
-            className="icon-button folder-picker-tool-button"
-            onClick={() => {
-              setReloadKey((previous) => previous + 1);
-            }}
-            disabled={isBusy || loading}
-            title="Refresh folder"
-            aria-label="Refresh folder"
-          >
-            <RefreshCw size={16} />
-          </button>
+      <div className="folder-picker-toolbar">
+        <button
+          type="button"
+          className="icon-button folder-picker-tool-button"
+          onClick={() => {
+            if (parentPath) {
+              enterPath(parentPath);
+            }
+          }}
+          disabled={!parentPath || isBusy || loading}
+          title="Parent folder"
+          aria-label="Parent folder"
+        >
+          <MoveUp size={16} />
+        </button>
+        <button
+          type="button"
+          className="icon-button folder-picker-tool-button"
+          onClick={() => {
+            enterPath(normalizedHomePath);
+          }}
+          disabled={currentPath === normalizedHomePath || isBusy || loading}
+          title="Home folder"
+          aria-label="Home folder"
+        >
+          <Home size={16} />
+        </button>
+        <button
+          type="button"
+          className="icon-button folder-picker-tool-button"
+          onClick={() => {
+            setReloadKey((previous) => previous + 1);
+          }}
+          disabled={isBusy || loading}
+          title="Refresh folder"
+          aria-label="Refresh folder"
+        >
+          <RefreshCw size={16} />
+        </button>
 
-          <nav className="folder-picker-breadcrumbs" aria-label="Current folder">
-            {pathSegments.map((segment, index) => (
-              <div className="folder-picker-breadcrumb-item" key={segment.path}>
-                {index > 0 ? <ChevronRight size={13} /> : null}
-                <button
-                  type="button"
-                  className="folder-picker-breadcrumb-button"
-                  onClick={() => {
-                    enterPath(segment.path);
-                  }}
-                  disabled={segment.path === currentPath || isBusy || loading}
-                  title={segment.path}
-                >
-                  {segment.label}
-                </button>
-              </div>
-            ))}
-          </nav>
-        </div>
-
-        <div className="folder-picker-list" aria-busy={loading}>
-          {loading ? (
-            <div className="folder-picker-state">
-              <LoaderCircle className="spin" size={16} />
-              <span>Loading folders</span>
-            </div>
-          ) : errorMessage ? (
-            <div className="folder-picker-state folder-picker-error">{errorMessage}</div>
-          ) : directories.length === 0 ? (
-            <div className="folder-picker-state">No child folders</div>
-          ) : (
-            directories.map((entry) => (
+        <nav ref={breadcrumbs} className="folder-picker-breadcrumbs" aria-label="Current folder">
+          {pathSegments.map((segment, index) => (
+            <div className="folder-picker-breadcrumb-item" key={segment.path}>
+              {index > 0 ? <ChevronRight size={13} /> : null}
               <button
                 type="button"
-                className="folder-picker-row"
-                key={entry.path}
+                className="folder-picker-breadcrumb-button"
                 onClick={() => {
-                  enterPath(entry.path);
+                  enterPath(segment.path);
                 }}
-                disabled={isBusy}
-                title={entry.path}
+                disabled={segment.path === currentPath || isBusy || loading}
+                title={segment.path}
               >
-                <Folder size={16} />
-                <span>{entry.name}</span>
-                <ChevronRight size={14} />
+                {segment.label}
               </button>
-            ))
-          )}
-        </div>
-
-        <div className="folder-picker-selection">
-          <FolderOpen size={16} />
-          <span>{currentPath}</span>
-        </div>
-
-        <div className="dialog-actions">
-          <button type="button" className="secondary-button" onClick={onCancel} disabled={isBusy}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => {
-              onConfirm(currentPath);
-            }}
-            disabled={isBusy || loading || Boolean(errorMessage)}
-          >
-            {isBusy ? <LoaderCircle className="spin" size={16} /> : null}
-            <span>Open Folder</span>
-          </button>
-        </div>
+            </div>
+          ))}
+        </nav>
       </div>
-    </div>
+
+      <div className="folder-picker-list" aria-busy={loading}>
+        {loading ? (
+          <div className="folder-picker-state">
+            <LoaderCircle className="spin" size={16} />
+            <span>Loading folders</span>
+          </div>
+        ) : errorMessage ? (
+          <div className="folder-picker-state folder-picker-error">{errorMessage}</div>
+        ) : directories.length === 0 ? (
+          <div className="folder-picker-state">No child folders</div>
+        ) : (
+          directories.map((entry) => (
+            <button
+              type="button"
+              className="folder-picker-row"
+              key={entry.path}
+              onClick={() => {
+                enterPath(entry.path);
+              }}
+              disabled={isBusy}
+              title={entry.path}
+            >
+              <Folder size={16} />
+              <span>{entry.name}</span>
+              <ChevronRight size={14} />
+            </button>
+          ))
+        )}
+      </div>
+
+      <form className="folder-picker-selection" onSubmit={e => {
+        e.preventDefault();
+        enterPath(address);
+      }}>
+        <FolderOpen size={16} />
+        <input aria-label="Remote folder path" value={address} ref={addressField} onFocus={e => e.target.select()}
+          onChange={e => setAddress(e.target.value)} required pattern="/.*" title="Enter an absolute path starting with /"
+          disabled={isBusy} spellCheck={false} />
+        <button className="quiet-button" disabled={loading || isBusy} type="submit">Go</button>
+      </form>
+
+      <div className="dialog-actions">
+        <button type="button" className="secondary-button" onClick={onCancel} disabled={isBusy}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => {
+            onConfirm(currentPath);
+          }}
+          disabled={isBusy || loading || Boolean(errorMessage) || address !== currentPath}
+        >
+          {isBusy ? <LoaderCircle className="spin" size={16} /> : null}
+          <span>Open Folder</span>
+        </button>
+      </div>
+    </Modal>
   );
 }

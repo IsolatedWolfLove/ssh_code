@@ -14,10 +14,12 @@ export default function CompareEdits({ remote, local }: { remote: string; local:
     });
     const original = monaco.editor.createModel(remote, 'plaintext');
     const modified = monaco.editor.createModel(local, 'plaintext');
-    editor.setModel({ original, modified });
+    const comparison = editor.createViewModel({ original, modified });
+    editor.setModel(comparison);
     return () => {
-      // Detach both models before disposal so Monaco can finish its pending comparison.
+      // Cancel pending diff work before the worker loses its text models.
       editor.setModel(null);
+      comparison.dispose();
       editor.dispose();
       original.dispose();
       modified.dispose();

@@ -1,3 +1,4 @@
+import { Modal } from './Modal';
 import { PencilLine, Play, PlugZap, Plus, Square, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
@@ -210,19 +211,6 @@ export function TunnelsDialog({
     };
   }, []);
 
-  useEffect(() => {
-    function handleKeydown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    }
-
-    window.addEventListener('keydown', handleKeydown);
-    return () => {
-      window.removeEventListener('keydown', handleKeydown);
-    };
-  }, [onClose]);
-
   async function submitTunnel(): Promise<void> {
     try {
       const nextTunnel = buildTunnelConfig(draft);
@@ -236,252 +224,244 @@ export function TunnelsDialog({
   }
 
   return (
-    <div
-      className="dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <div className="dialog-card tunnels-dialog-card" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="dialog-header">
-          <div>
-            <h2 id={titleId}>Tunnels</h2>
-            <p>{workspacePath}</p>
-          </div>
-          <button
-            type="button"
-            className="icon-button dialog-close-button"
-            aria-label="Close tunnels"
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
+    <Modal labelledBy={titleId} className="tunnels-dialog-card" onDismiss={onClose}>
+      <div className="dialog-header">
+        <div>
+          <h2 id={titleId}>Tunnels</h2>
+          <p>{workspacePath}</p>
         </div>
+        <button
+          type="button"
+          className="icon-button dialog-close-button"
+          aria-label="Close tunnels"
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
+      </div>
 
-        <div className="tunnel-list">
-          {isLoading ? (
-            <div className="quick-command-empty">
-              <PlugZap size={20} />
-              <span>Loading tunnels...</span>
-            </div>
-          ) : tunnels.length > 0 ? (
-            tunnels.map((snapshot) => {
-              const busy = busyTunnelIds.has(snapshot.config.id);
-              const running = snapshot.state.status === 'running' || snapshot.state.status === 'starting';
+      <div className="tunnel-list">
+        {isLoading ? (
+          <div className="quick-command-empty">
+            <PlugZap size={20} />
+            <span>Loading tunnels...</span>
+          </div>
+        ) : tunnels.length > 0 ? (
+          tunnels.map((snapshot) => {
+            const busy = busyTunnelIds.has(snapshot.config.id);
+            const running = snapshot.state.status === 'running' || snapshot.state.status === 'starting';
 
-              return (
-                <div key={snapshot.config.id} className="tunnel-row">
-                  <div className="tunnel-copy">
-                    <div className="tunnel-copy-main">
-                      <strong>{snapshot.config.name}</strong>
-                      <span className={`tunnel-state-badge tunnel-state-${snapshot.state.status}`}>
-                        {snapshot.state.status}
-                      </span>
-                    </div>
-                    <span>{getTunnelSummary(snapshot.config)}</span>
-                    {snapshot.state.message ? <span>{snapshot.state.message}</span> : null}
+            return (
+              <div key={snapshot.config.id} className="tunnel-row">
+                <div className="tunnel-copy">
+                  <div className="tunnel-copy-main">
+                    <strong>{snapshot.config.name}</strong>
+                    <span className={`tunnel-state-badge tunnel-state-${snapshot.state.status}`}>
+                      {snapshot.state.status}
+                    </span>
                   </div>
-
-                  <div className="tunnel-actions">
-                    <button
-                      type="button"
-                      className="icon-button tunnel-action-button"
-                      title={running ? `Stop ${snapshot.config.name}` : `Start ${snapshot.config.name}`}
-                      disabled={!isConnected || busy}
-                      onClick={() => {
-                        if (running) {
-                          void onStopTunnel(snapshot.config.id);
-                        } else {
-                          void onStartTunnel(snapshot.config.id);
-                        }
-                      }}
-                    >
-                      {running ? <Square size={14} /> : <Play size={14} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-button tunnel-action-button"
-                      title={`Edit ${snapshot.config.name}`}
-                      disabled={busy || isSaving}
-                      onClick={() => {
-                        setDraft(toDraft(snapshot.config));
-                        setEditingTunnelId(snapshot.config.id);
-                        setFormError('');
-                        nameInputRef.current?.focus();
-                      }}
-                    >
-                      <PencilLine size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-button tunnel-action-button tunnel-action-danger"
-                      title={`Delete ${snapshot.config.name}`}
-                      disabled={busy || isSaving}
-                      onClick={() => {
-                        void onDeleteTunnel(snapshot.config.id);
-                        if (editingTunnelId === snapshot.config.id) {
-                          setEditingTunnelId(null);
-                          setDraft(createEmptyDraft(draft.kind));
-                          setFormError('');
-                        }
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                  <span>{getTunnelSummary(snapshot.config)}</span>
+                  {snapshot.state.message ? <span>{snapshot.state.message}</span> : null}
                 </div>
-              );
-            })
-          ) : (
-            <div className="quick-command-empty">
-              <PlugZap size={20} />
-              <span>No tunnels yet</span>
-            </div>
-          )}
-        </div>
 
-        <div className="tunnel-form">
-          <div className="auth-choice-row tunnel-kind-row">
-            {(['local', 'remote', 'dynamic'] as TunnelKind[]).map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                className={`auth-choice-button ${draft.kind === kind ? 'auth-choice-button-active' : ''}`}
-                onClick={() => {
-                  setDraft((previous) => ({
-                    ...previous,
-                    kind,
-                    localPort: kind === 'dynamic' && previous.localPort === '3000' ? '1080' : previous.localPort,
-                  }));
-                }}
-              >
-                <span>{kind}</span>
-              </button>
-            ))}
+                <div className="tunnel-actions">
+                  <button
+                    type="button"
+                    className="icon-button tunnel-action-button"
+                    title={running ? `Stop ${snapshot.config.name}` : `Start ${snapshot.config.name}`}
+                    disabled={!isConnected || busy}
+                    onClick={() => {
+                      if (running) {
+                        void onStopTunnel(snapshot.config.id);
+                      } else {
+                        void onStartTunnel(snapshot.config.id);
+                      }
+                    }}
+                  >
+                    {running ? <Square size={14} /> : <Play size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button tunnel-action-button"
+                    title={`Edit ${snapshot.config.name}`}
+                    disabled={busy || isSaving}
+                    onClick={() => {
+                      setDraft(toDraft(snapshot.config));
+                      setEditingTunnelId(snapshot.config.id);
+                      setFormError('');
+                      nameInputRef.current?.focus();
+                    }}
+                  >
+                    <PencilLine size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button tunnel-action-button tunnel-action-danger"
+                    title={`Delete ${snapshot.config.name}`}
+                    disabled={busy || isSaving}
+                    onClick={() => {
+                      void onDeleteTunnel(snapshot.config.id);
+                      if (editingTunnelId === snapshot.config.id) {
+                        setEditingTunnelId(null);
+                        setDraft(createEmptyDraft(draft.kind));
+                        setFormError('');
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          <div className="quick-command-empty">
+            <PlugZap size={20} />
+            <span>No tunnels yet</span>
           </div>
+        )}
+      </div>
 
-          <div className="tunnel-form-grid">
-            <label className="dialog-field">
-              <span>Name</span>
-              <input
-                ref={nameInputRef}
-                value={draft.name}
-                onChange={(event) => {
-                  setDraft((previous) => ({ ...previous, name: event.target.value }));
-                }}
-                placeholder="mysql staging"
-              />
-            </label>
-
-            {draft.kind !== 'remote' ? (
-              <>
-                <label className="dialog-field">
-                  <span>Local Host</span>
-                  <input
-                    value={draft.localHost}
-                    onChange={(event) => {
-                      setDraft((previous) => ({ ...previous, localHost: event.target.value }));
-                    }}
-                    placeholder="127.0.0.1"
-                  />
-                </label>
-                <label className="dialog-field">
-                  <span>Local Port</span>
-                  <input
-                    value={draft.localPort}
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      setDraft((previous) => ({ ...previous, localPort: event.target.value }));
-                    }}
-                    placeholder="3000"
-                  />
-                </label>
-              </>
-            ) : (
-              <>
-                <label className="dialog-field">
-                  <span>Remote Host</span>
-                  <input
-                    value={draft.remoteHost}
-                    onChange={(event) => {
-                      setDraft((previous) => ({ ...previous, remoteHost: event.target.value }));
-                    }}
-                    placeholder="127.0.0.1"
-                  />
-                </label>
-                <label className="dialog-field">
-                  <span>Remote Port</span>
-                  <input
-                    value={draft.remotePort}
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      setDraft((previous) => ({ ...previous, remotePort: event.target.value }));
-                    }}
-                    placeholder="3000"
-                  />
-                </label>
-              </>
-            )}
-
-            {draft.kind !== 'dynamic' ? (
-              <>
-                <label className="dialog-field">
-                  <span>Target Host</span>
-                  <input
-                    value={draft.targetHost}
-                    onChange={(event) => {
-                      setDraft((previous) => ({ ...previous, targetHost: event.target.value }));
-                    }}
-                    placeholder="127.0.0.1"
-                  />
-                </label>
-                <label className="dialog-field">
-                  <span>Target Port</span>
-                  <input
-                    value={draft.targetPort}
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      setDraft((previous) => ({ ...previous, targetPort: event.target.value }));
-                    }}
-                    placeholder="3306"
-                  />
-                </label>
-              </>
-            ) : null}
-          </div>
-
-          {formError ? <div className="tunnel-form-error">{formError}</div> : null}
-
-          <div className="tunnel-form-actions">
-            {editingTunnelId ? (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => {
-                  setEditingTunnelId(null);
-                  setDraft(createEmptyDraft(draft.kind));
-                  setFormError('');
-                }}
-              >
-                <span>Cancel Edit</span>
-              </button>
-            ) : null}
+      <div className="tunnel-form">
+        <div className="auth-choice-row tunnel-kind-row">
+          {(['local', 'remote', 'dynamic'] as TunnelKind[]).map((kind) => (
             <button
+              key={kind}
               type="button"
-              className="primary-button quick-command-add"
-              disabled={isSaving}
+              aria-pressed={draft.kind === kind}
+              className={`auth-choice-button ${draft.kind === kind ? 'auth-choice-button-active' : ''}`}
               onClick={() => {
-                void submitTunnel();
+                setDraft((previous) => ({
+                  ...previous,
+                  kind,
+                  localPort: kind === 'dynamic' && previous.localPort === '3000' ? '1080' : previous.localPort,
+                }));
               }}
             >
-              {editingTunnelId ? <PencilLine size={16} /> : <Plus size={16} />}
-              <span>{editingTunnelId ? 'Save Tunnel' : 'Add Tunnel'}</span>
+              <span>{kind}</span>
             </button>
-          </div>
+          ))}
+        </div>
+
+        <div className="tunnel-form-grid">
+          <label className="dialog-field">
+            <span>Name</span>
+            <input
+              ref={nameInputRef}
+              value={draft.name}
+              onChange={(event) => {
+                setDraft((previous) => ({ ...previous, name: event.target.value }));
+              }}
+              placeholder="mysql staging"
+            />
+          </label>
+
+          {draft.kind !== 'remote' ? (
+            <>
+              <label className="dialog-field">
+                <span>Local Host</span>
+                <input
+                  value={draft.localHost}
+                  onChange={(event) => {
+                    setDraft((previous) => ({ ...previous, localHost: event.target.value }));
+                  }}
+                  placeholder="127.0.0.1"
+                />
+              </label>
+              <label className="dialog-field">
+                <span>Local Port</span>
+                <input
+                  value={draft.localPort}
+                  inputMode="numeric"
+                  onChange={(event) => {
+                    setDraft((previous) => ({ ...previous, localPort: event.target.value }));
+                  }}
+                  placeholder="3000"
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="dialog-field">
+                <span>Remote Host</span>
+                <input
+                  value={draft.remoteHost}
+                  onChange={(event) => {
+                    setDraft((previous) => ({ ...previous, remoteHost: event.target.value }));
+                  }}
+                  placeholder="127.0.0.1"
+                />
+              </label>
+              <label className="dialog-field">
+                <span>Remote Port</span>
+                <input
+                  value={draft.remotePort}
+                  inputMode="numeric"
+                  onChange={(event) => {
+                    setDraft((previous) => ({ ...previous, remotePort: event.target.value }));
+                  }}
+                  placeholder="3000"
+                />
+              </label>
+            </>
+          )}
+
+          {draft.kind !== 'dynamic' ? (
+            <>
+              <label className="dialog-field">
+                <span>Target Host</span>
+                <input
+                  value={draft.targetHost}
+                  onChange={(event) => {
+                    setDraft((previous) => ({ ...previous, targetHost: event.target.value }));
+                  }}
+                  placeholder="127.0.0.1"
+                />
+              </label>
+              <label className="dialog-field">
+                <span>Target Port</span>
+                <input
+                  value={draft.targetPort}
+                  inputMode="numeric"
+                  onChange={(event) => {
+                    setDraft((previous) => ({ ...previous, targetPort: event.target.value }));
+                  }}
+                  placeholder="3306"
+                />
+              </label>
+            </>
+          ) : null}
+        </div>
+
+        {formError ? <div className="tunnel-form-error">{formError}</div> : null}
+
+        <div className="tunnel-form-actions">
+          {editingTunnelId ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                setEditingTunnelId(null);
+                setDraft(createEmptyDraft(draft.kind));
+                setFormError('');
+              }}
+            >
+              <span>Cancel Edit</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="primary-button quick-command-add"
+            disabled={isSaving}
+            onClick={() => {
+              void submitTunnel();
+            }}
+          >
+            {editingTunnelId ? <PencilLine size={16} /> : <Plus size={16} />}
+            <span>{editingTunnelId ? 'Save Tunnel' : 'Add Tunnel'}</span>
+          </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

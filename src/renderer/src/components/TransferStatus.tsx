@@ -1,3 +1,5 @@
+import { useDismiss } from '../hooks/useDismiss';
+import { Modal } from './Modal';
 import type { FileOperationEvent } from '../../../shared/contracts';
 import type { useTransfers } from '../hooks/useTransfers';
 import api from '../lib/api';
@@ -59,6 +61,7 @@ export function TransferStatus({ transfers }: { transfers: Transfers }) {
     visibleFileOperations, retryFileOperation, cancelIdleGroup,
   } = transfers;
 
+  const queue = useDismiss(downloadQueueOpen, () => setDownloadQueueOpen(false));
   const groups = idleTransferSnapshot?.manualGroups ?? [];
   const checking = downloadQueue.status === 'running' && downloadQueue.totalItems === 0;
 
@@ -79,7 +82,7 @@ export function TransferStatus({ transfers }: { transfers: Transfers }) {
   return (
     <>
       {downloadQueue.operations.length > 0 || groups.length > 0 ? (
-        <div className="download-queue-control">
+        <div className="download-queue-control" ref={queue}>
           <button
             type="button"
             className={`statusbar-section statusbar-file-op statusbar-file-op-${downloadQueue.status ?? 'completed'} statusbar-queue-button`}
@@ -204,58 +207,49 @@ export function TransferConflictDialog({ transfers }: { transfers: Transfers }) 
   const { conflictDialog, closeConflictDialog, resolveConflictDialog } = transfers;
   if (!conflictDialog) return null;
   return (
-    <div
-      className="dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          closeConflictDialog();
-        }
-      }}
-    >
-      <div className="dialog-card" role="dialog" aria-modal="true" aria-labelledby="conflict-dialog-title">
-        <div className="dialog-header">
-          <div>
-            <h2 id="conflict-dialog-title">Conflicting Files</h2>
-            <p>{conflictDialog.conflicts.length} existing item(s) found. Choose how to proceed.</p>
-          </div>
-        </div>
-        <div className="conflict-list">
-          {conflictDialog.conflicts.slice(0, 8).map((conflict) => (
-            <div key={conflict.path} className="conflict-list-item">
-              <strong>{conflict.kind}</strong>
-              <span>{conflict.path}</span>
-            </div>
-          ))}
-          {conflictDialog.conflicts.length > 8 ? (
-            <div className="conflict-list-item">
-              <span>+{conflictDialog.conflicts.length - 8} more</span>
-            </div>
-          ) : null}
-        </div>
-        <div className="dialog-actions">
-          <button type="button" className="secondary-button" onClick={closeConflictDialog}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => {
-              void resolveConflictDialog('skip');
-            }}
-          >
-            Skip Existing
-          </button>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => {
-              void resolveConflictDialog('overwrite');
-            }}
-          >
-            Overwrite
-          </button>
+    <Modal labelledBy="conflict-dialog-title" onDismiss={closeConflictDialog}>
+      <div className="dialog-header">
+        <div>
+          <h2 id="conflict-dialog-title">Conflicting Files</h2>
+          <p>{conflictDialog.conflicts.length} existing item(s) found. Choose how to proceed.</p>
         </div>
       </div>
-    </div>
+      <div className="conflict-list">
+        {conflictDialog.conflicts.slice(0, 8).map((conflict) => (
+          <div key={conflict.path} className="conflict-list-item">
+            <strong>{conflict.kind}</strong>
+            <span>{conflict.path}</span>
+          </div>
+        ))}
+        {conflictDialog.conflicts.length > 8 ? (
+          <div className="conflict-list-item">
+            <span>+{conflictDialog.conflicts.length - 8} more</span>
+          </div>
+        ) : null}
+      </div>
+      <div className="dialog-actions">
+        <button type="button" className="secondary-button" onClick={closeConflictDialog}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => {
+            void resolveConflictDialog('skip');
+          }}
+        >
+          Skip Existing
+        </button>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => {
+            void resolveConflictDialog('overwrite');
+          }}
+        >
+          Overwrite
+        </button>
+      </div>
+    </Modal>
   );
 }

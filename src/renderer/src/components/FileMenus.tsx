@@ -1,5 +1,6 @@
-import { ChevronDown, Download, FilePlus, FolderPlus, PencilLine, Trash2, Upload } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useDismiss } from '../hooks/useDismiss';
+import { ChevronDown, Copy, Download, FilePlus, FolderOpen, FolderPlus, PencilLine, Trash2, Upload } from 'lucide-react';
+import { useLayoutEffect, useState } from 'react';
 
 export interface TreeMenu {
   path: string;
@@ -8,6 +9,8 @@ export interface TreeMenu {
   y: number;
 }
 const items = [
+  { id: 'open-folder', label: 'Open as Workspace', icon: FolderOpen, directoryOnly: true },
+  { id: 'copy-path', label: 'Copy Path', icon: Copy },
   { id: 'upload', label: 'Upload Here', icon: Upload, directoryOnly: true },
   { id: 'download', label: 'Download', icon: Download },
   { id: 'create-file', label: 'New File', icon: FilePlus, directoryOnly: true },
@@ -19,26 +22,36 @@ const items = [
 
 export type FileAction = typeof items[number]['id'];
 
-function useClickOutside(close: () => void) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    function outside(event: MouseEvent) {
-      if (!ref.current?.contains(event.target as Node)) close();
-    }
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
-  }, [close]);
-  return ref;
-}
-
 export function FileContextMenu({ menu, onClose, onAction }: {
   menu: TreeMenu;
   onClose: () => void;
   onAction: (action: FileAction, path: string) => void;
 }) {
-  const ref = useClickOutside(onClose);
+  const ref = useDismiss(true, onClose);
+  useLayoutEffect(() => {
+    const popup = ref.current;
+    if (!popup) return;
+    function position() {
+      if (!popup) return;
+      popup.style.left = Math.max(6, Math.min(menu.x, innerWidth - popup.offsetWidth - 6)) + 'px';
+      popup.style.top = Math.max(6, Math.min(menu.y, innerHeight - popup.offsetHeight - 6)) + 'px';
+    }
+    position();
+    const previous = document.activeElement;
+    const focus = requestAnimationFrame(() => popup.querySelector('button')?.focus({ preventScroll: true }));
+    window.addEventListener('resize', position);
+    return () => {
+      cancelAnimationFrame(focus);
+      window.removeEventListener('resize', position);
+      if (previous instanceof HTMLElement && popup.contains(document.activeElement)) {
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) previous.focus({ preventScroll: true });
+        });
+      }
+    };
+  }, [menu, ref]);
   return (
-    <div ref={ref} className="tree-context-menu" style={{ left: menu.x, top: menu.y }}>
+    <div ref={ref} className="tree-context-menu">
       {items.map(item => {
         if ('directoryOnly' in item && menu.kind !== 'directory') return null;
         return (
@@ -67,7 +80,7 @@ export function FileMenu({ ready, selectedPath, directory, canDisconnect, onActi
   onDisconnect: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useClickOutside(() => setOpen(false));
+  const ref = useDismiss(open, () => setOpen(false));
   const entries: [string, boolean, () => void][] = [
     ['Open Folder', ready, onOpenFolder],
     ['New File', ready, () => onAction('create-file', directory)],
@@ -79,7 +92,7 @@ export function FileMenu({ ready, selectedPath, directory, canDisconnect, onActi
   ];
   return (
     <div className="menu-wrap" ref={ref}>
-      <button className={open ? 'menu-button menu-button-open' : 'menu-button'} onClick={() => setOpen(!open)}>
+      <button aria-expanded={open} className={open ? 'menu-button menu-button-open' : 'menu-button'} onClick={() => setOpen(!open)}>
         <span>File</span>
         <ChevronDown size={13} />
       </button>

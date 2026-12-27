@@ -4,7 +4,7 @@ import api from '../lib/api';
 import { needsPrivateKeyPassphrase } from '../ssh-auth-recovery';
 import { getErrorMessage, mergeWorkspacePaths, useStableCallback } from '../lib/workspace';
 
-const DEFAULT_CONNECTION_FORM: ConnectInput = {
+export const DEFAULT_CONNECTION_FORM: ConnectInput = {
   host: '',
   port: 22,
   username: '',
@@ -66,6 +66,7 @@ export function useConnections({ workspacePath, setStatusMessage, onConnected, o
   const [savedConnectionRenameBusy, setSavedConnectionRenameBusy] = useState(false);
   const [reconnectTarget, setReconnectTarget] = useState<ReconnectTarget | null>(null);
   const [reconnectBusy, setReconnectBusy] = useState(false);
+  const [keyPrompt, setKeyPrompt] = useState<ReconnectTarget | null>(null);
   const [tailscaleAuthDialog, setTailscaleAuthDialog] = useState<TailscaleAuthDialogState | null>(null);
   const disconnectingManuallyRef = useRef(false);
   const session = useRef<string | null>(null);
@@ -165,6 +166,10 @@ export function useConnections({ workspacePath, setStatusMessage, onConnected, o
   }, [readyWorkspace, connectionStatus.state, currentSavedConnectionId, workspacePath]);
 
   function connected(result: ConnectResult, savedId: string | null, preferred?: string, previousId?: string | null) {
+    setConnectionForm(previous => ({
+      ...previous, password: '', passphrase: '',
+      jumpHost: previous.jumpHost && { ...previous.jumpHost, password: '', passphrase: '' },
+    }));
     session.current = result.connectionId;
     setCurrentConnectionId(result.connectionId);
     setCurrentSavedConnectionId(savedId);
@@ -176,7 +181,7 @@ export function useConnections({ workspacePath, setStatusMessage, onConnected, o
     void loadSavedConnections(true);
   }
 
-  async function connect(override?: ConnectInput, preferredWorkspacePath?: string): Promise<void> {
+  async function connect(override?: ConnectInput, preferredWorkspacePath?: string, previousId?: string | null): Promise<void> {
     const nextForm = override ?? connectionForm;
     if (!nextForm.host.trim() || !nextForm.username.trim()) {
       setStatusMessage('Enter a host and SSH username');
@@ -191,8 +196,7 @@ export function useConnections({ workspacePath, setStatusMessage, onConnected, o
       const result = await api.connect(nextForm);
       const id = result.saveWarning ? null : result.savedConnectionId ?? matchingSavedConnection?.id ?? null;
       const path = preferredWorkspacePath ?? matchingSavedConnection?.workspacePaths[0] ?? matchingSavedConnection?.lastWorkspacePath;
-      setConnectionForm(previous => ({ ...previous, password: '', passphrase: '' }));
-      connected(result, id, path);
+      connected(result, id, path, previousId);
     } catch (error) {
       setStatusMessage(getErrorMessage(error, 'Unable to connect'));
     } finally {
@@ -235,11 +239,11 @@ export function useConnections({ workspacePath, setStatusMessage, onConnected, o
         const savedInput = await api.getSavedConnectionInput(savedConnection.id);
         setConnectionForm(savedInput);
         if (needsPrivateKeyPassphrase(savedInput, message)) {
-          const passphrase = window.prompt('Enter passphrase for the encrypted SSH private key:', '');
-          if (passphrase !== null) {
-            setConnectionForm({ ...savedInput, passphrase });
-            setStatusMessage('Passphrase filled in. Press Connect to retry.');
-          }
+          setKeyPrompt({
+            savedConnectionId: savedConnection.id,
+            workspacePath: preferredWorkspacePath ?? savedConnection.workspacePaths[0] ?? savedConnection.lastWorkspacePath,
+            previousConnectionId: previousId,
+          });
         }
       } catch {
         // Keep the original connection error if loading its settings fails.
@@ -248,6 +252,12 @@ export function useConnections({ workspacePath, setStatusMessage, onConnected, o
       setBusyAction(null);
       setActiveSavedConnectionId(null);
     }
+  }
+
+  function retryWithPassphrase(passphrase: string) {
+    if (!keyPrompt) return;
+    setKeyPrompt(null);
+    void connect({ ...connectionForm, passphrase }, keyPrompt.workspacePath, keyPrompt.previousConnectionId);
   }
 
   async function disconnect(): Promise<void> {
@@ -442,7 +452,7 @@ export function useConnections({ workspacePath, setStatusMessage, onConnected, o
     }
 
     try {
-      await navigator.clipboard.writeText(tailscaleAuthDialog.url);
+      await api.writeClipboardText(tailscaleAuthDialog.url);
       setTailscaleAuthDialog((previous) => (previous ? { ...previous, copied: true } : previous));
       setStatusMessage('Copied Tailscale login link');
     } catch (error) {
@@ -458,6 +468,6 @@ export function useConnections({ workspacePath, setStatusMessage, onConnected, o
     savedConnectionRenameBusy, reconnectTarget, reconnectBusy, tailscaleAuthDialog, connect, connectSaved, disconnect,
     removeSavedConnection, importSshConfig, openRenameSavedConnectionDialog, closeSavedConnectionRenameDialog,
     submitSavedConnectionRenameDialog, loadTailscaleHosts, applyTailscaleHost, reconnect, closeTailscaleAuthDialog,
-    copyTailscaleAuthUrl,
+    copyTailscaleAuthUrl, keyPrompt, retryWithPassphrase, cancelKeyPrompt: () => setKeyPrompt(null),
   };
 }

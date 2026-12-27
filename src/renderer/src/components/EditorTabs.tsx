@@ -1,5 +1,6 @@
 import type { RemoteFilePayload } from '../../../shared/contracts';
-import { FilePenLine, Save, X } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { FileCode2, Image, Save, X } from 'lucide-react';
 
 export interface EditorTabItem {
   id: string;
@@ -39,18 +40,13 @@ export function EditorTabs({
   onClose,
   onSave,
 }: EditorTabsProps) {
-  if (tabs.length === 0) {
-    return (
-      <div className="editor-empty">
-        <FilePenLine size={28} />
-        <h2>Open a remote file</h2>
-        <p>Select a file from the SFTP tree to start editing.</p>
-      </div>
-    );
-  }
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('.tab-item-active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }, [activeTabId]);
 
   return (
-    <div className="tab-strip">
+    <div className="tab-strip" ref={strip}>
       {tabs.map((tab) => {
         const active = tab.id === activeTabId;
         const readOnly = tab.kind === 'image' || tab.kind === 'tail';
@@ -59,8 +55,9 @@ export function EditorTabs({
 
         return (
           <div key={tab.id} className={`tab-item ${active ? 'tab-item-active' : ''}`}>
-            <button type="button" className="tab-main" onClick={() => onSelect(tab.id)} title={tab.path}>
-              <span className={`tab-status ${dirty ? 'tab-status-dirty' : ''}`}>{dirty ? '*' : ' '}</span>
+            <button type="button" className="tab-main" aria-pressed={active} onClick={() => onSelect(tab.id)} title={tab.path}>
+              {dirty ? <span className="tab-status-dirty" aria-label="Unsaved changes" /> :
+                tab.kind === 'image' ? <Image size={15} /> : <FileCode2 size={15} />}
               <span className="tab-name">{tab.name}</span>
               {tab.conflict ? <span className="tab-stale">conflict</span> : null}
               {tab.saveError ? <span className="tab-stale" title={tab.saveError}>save failed</span> : null}
@@ -68,7 +65,7 @@ export function EditorTabs({
               {tab.isSaving ? <span className="tab-saving">{autoSaveEnabled ? 'autosaving' : 'saving'}</span> : null}
             </button>
 
-            {readOnly ? null : (
+            {readOnly || !dirty ? null : (
               <button
                 type="button"
                 className="tab-icon-button"
@@ -76,12 +73,12 @@ export function EditorTabs({
                 disabled={!dirty || tab.isSaving || stale}
                 title="Save"
               >
-                <Save size={13} />
+                <Save size={15} />
               </button>
             )}
 
             <button type="button" className="tab-icon-button" onClick={() => onClose(tab.id)} title="Close">
-              <X size={13} />
+              <X size={15} />
             </button>
           </div>
         );

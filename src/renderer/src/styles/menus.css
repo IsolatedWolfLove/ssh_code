@@ -1,0 +1,136 @@
+.menu-wrap {
+  position: relative;
+}
+
+.menu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--control);
+}
+
+.menu-button:hover,
+.menu-button-open {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+}
+
+.menu-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  min-width: 188px;
+  padding: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--bg-panel-elevated);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.34);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--control);
+  text-align: left;
+}
+
+.menu-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--line-soft);
+}
+
+.connection-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  background: rgba(255, 179, 71, 0.08);
+}
+
+.connection-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.connection-banner-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-banner-copy strong,
+.connection-banner-copy span {
+  font-size: var(--control);
+}
+
+.connection-banner-copy span {
+  color: var(--text-secondary);
+}
+
+.tree-context-menu {
+  position: fixed;
+  z-index: 50;
+  display: grid;
+  gap: 4px;
+  min-width: 168px;
+  padding: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--bg-panel-elevated);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
+}
+
+.tree-context-menu-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.tree-context-menu-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.tree-context-menu-item-danger:hover {
+  background: rgba(255, 120, 110, 0.08);
+  color: #ffb7b0;
+}
+
+.menu-dropdown, .tree-context-menu { max-height: calc(100vh - 65px); overflow-y: auto; }

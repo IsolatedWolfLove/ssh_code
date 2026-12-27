@@ -49,7 +49,9 @@ try {
       if (name === 'ListTailscaleHosts') return [{id:'test',displayName:'demo',host:'demo.invalid',online:true,active:true,sshUser:'local-user'}];
       if (name === 'ListSavedConnections') return ['host-a','host-b','host-c'].map(id=>({id,displayName:id,host:id+'.invalid',port:22,authMethod:'privateKey',username:'developer',workspacePaths:['/'],tunnels:[],lastConnectedAt:'2026-12-01T00:00:00Z'}));
       if (name === 'Connect') throw new Error('connection intentionally not opened');
+      if (name === 'GetSavedConnectionInput') return {host:'lab.invalid', username:'dev', port:22, authMethod:'privateKey', privateKeyPath:'/mock/key', password:''};
       if (name === 'ConnectSaved') {
+        if (window.__locked) throw new Error('Private key is encrypted');
         const connectionId='connection-'+(++window.__openCount);
         window.__open(connectionId);
         return {connectionId,filesystemState:'ready',homeDir:'/tmp',savedConnectionId:args[0]};
@@ -84,7 +86,8 @@ try {
 
       if (name === 'ListTunnels') return [];
       if (name === 'GetRemoteShellSupport') return { kind: 'none', sessions: [] };
-      if (name === 'CreateTerminal') return { terminalId: 'terminal-1' };
+      if (name === 'CreateTerminal') return { terminalId: 'terminal-' + window.__calls.filter(m => m==='CreateTerminal').length };
+      if (name === 'PickPrivateKeyPath') return '/mock/test-key';
       if (name === 'GetTransferCapabilities') return { localRsync: false, remoteRsync: false };
       return undefined;
     }; } }) } };
@@ -132,8 +135,39 @@ try {
     await check("!!document.querySelector('.tree-row')", 'Remote file tree not ready');
   }
 
+  const resize = (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  const shortcut = async (key, code, modifiers = 0) => {
+    const windowsVirtualKeyCode = {Escape: 27, F2: 113, ArrowDown: 40, Backquote: 192}[code] ?? key.toUpperCase().charCodeAt(0);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, modifiers, windowsVirtualKeyCode });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, modifiers, windowsVirtualKeyCode });
+    await wait(100);
+  };
+  await resize(860, 600);
+  await check("document.querySelector('.connect-submit').getBoundingClientRect().bottom <= innerHeight", 'Connect button below window');
+  await click('.connect-submit');
+  await check("document.activeElement.id==='ssh-host' && !window.__calls.includes('Connect')", 'Invalid form did not reveal the missing host');
+  await evaluate(`const data=new DataTransfer();data.setData('text/plain','ssh dev@lab.invalid -p 2222');
+    document.querySelector('#ssh-host').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))`);
+  await check("document.querySelector('#ssh-host').value==='lab.invalid' && document.querySelector('input[type=number]').value==='2222' && document.querySelector('input[autocomplete=username]').value==='dev'", 'Pasted SSH address not filled');
+  await button('SSH key');
+  await button('Browse');
+  await check("document.querySelector('[aria-label=\"Private key\"]').value==='/mock/test-key'", 'Private key picker did not fill path');
+  await button('Reset');
+  await shortcut('f', 'KeyF', 2);
+  await call('Input.insertText', {text:'host-c'});
+  await check("document.querySelectorAll('.saved-connection-button').length===1 && document.querySelector('.saved-connection-button').innerText.includes('host-c')", 'Saved host filter');
+  await shortcut('Escape','Escape');
+  await check("document.querySelectorAll('.saved-connection-button').length===3", 'Clear host filter');
+  await evaluate('window.__locked = true');
+  await click('.saved-connection-button');
+  await check("document.activeElement.matches('dialog input[type=password]')", 'Private key passphrase not masked or focused');
+  await shortcut('Escape', 'Escape');
+  await check("!document.querySelector('dialog')", 'Escape left a dialog open');
+  await evaluate('window.__locked = false');
+  await button('Reset');
   await button('Tailscale');
-  await check("document.querySelector('button[type=submit]').disabled", 'Empty Tailscale form accepted');
+  await click('.connect-submit');
+  await check("!window.__calls.includes('Connect')", 'Empty Tailscale form accepted');
   await click('.saved-connection-button');
   await check("window.__records.some(([method, input]) => method === 'Connect' && input.username === 'local-user' && input.host === 'demo.invalid')", 'Incorrect Tailscale SSH user');
   await click('.auth-choice-button');
@@ -141,6 +175,50 @@ try {
   for (const name of ['ListSavedConnections', 'GetIdleTransferSnapshot', 'StartHostMetrics']) {
     await check('window.__calls.includes(' + JSON.stringify(name) + ')', 'Missing connected lifecycle call ' + name);
   }
+  await shortcut('b', 'KeyB', 2);
+  await check("document.querySelector('.sidebar').inert", 'Explorer did not hide');
+  await shortcut('b', 'KeyB', 2);
+  await check("!document.querySelector('.sidebar').inert", 'Explorer did not return');
+  await click('.terminal-empty-button');
+  await check("!!document.querySelector('.xterm textarea')", 'Terminal did not open');
+  await click('[title="Maximize terminal"]');
+  await check("document.querySelector('.editor-panel').closest('.panel-contents').inert", 'Terminal did not maximize');
+  await click('[title="Restore editor"]');
+  await click('[title="Hide terminal"]');
+  await check("document.querySelector('.terminal-panel').closest('.panel-contents').inert", 'Terminal did not hide');
+  await shortcut(String.fromCharCode(96), 'Backquote', 2);
+  await check("!document.querySelector('.terminal-panel').closest('.panel-contents').inert && window.__calls.filter(x=>x==='CreateTerminal').length===1 && !window.__calls.includes('CloseTerminal')", 'Terminal did not retain its session');
+  await click('[title="Split Terminal"]');
+  await check("document.querySelectorAll('.xterm textarea').length===2", 'Terminal split failed');
+  await click('[title="Filter visible files by name"]');
+  await call('Input.insertText', {text: 'not-found'});
+  await check("!document.querySelector('.tree-row') && document.body.innerText.includes('No matching files')", 'Filename filter failed');
+  await shortcut('Escape', 'Escape');
+  await check("!!document.querySelector('.tree-row')", 'Esc did not restore files');
+  await click('.explorer-actions button');
+  await check("document.querySelector('.dialog-field input')?.value==='untitled.txt'", 'New file action did not open');
+  await button('Cancel');
+  await shortcut('O', 'KeyO', 10);
+  await check("!!document.querySelector('.folder-picker-selection input')", 'Open by path shortcut failed');
+  await call('Input.insertText', {text: '/mock/folder'});
+  await button('Go');
+  await check("window.__records.some(([m,id,path]) => m==='ReadDir' && path==='/mock/folder')", 'Folder path input ignored');
+  await button('Cancel');
+  await evaluate("document.querySelector('.tree-scroll').focus()");
+  await shortcut('ArrowDown', 'ArrowDown');
+  await check("document.querySelector('.tree-row-selected')?.textContent==='demo.txt'", 'File keyboard selection failed');
+  await shortcut('F2','F2');
+  await check("document.querySelector('.dialog-field input')?.value==='demo.txt'", 'F2 rename failed');
+  await button('Cancel');
+  await click('.entry-menu');
+  await check("!!document.querySelector('.tree-context-menu')", 'Actions menu failed');
+  await shortcut('Escape','Escape');
+  await check("!document.querySelector('.tree-context-menu')", 'Actions menu did not close');
+  await evaluate("document.querySelector('.tree-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:850,clientY:590}))");
+  await check("document.querySelector('.tree-context-menu')?.getBoundingClientRect().bottom <= innerHeight && document.querySelector('.tree-context-menu').getBoundingClientRect().right <= innerWidth", 'Actions menu escaped window');
+  await button('Copy Path');
+  await check("window.__records.some(([m,path]) => m==='WriteClipboardText' && path==='/demo.txt')", 'Did not copy file path');
+  await resize(1280, 800);
   await click('.statusbar-queue-button');
   await check("!!document.querySelector('.download-queue-group')", 'No idle downloads');
   await click('.statusbar-queue-button');
@@ -209,7 +287,7 @@ try {
   await connect(2);
   await check("!document.body.innerText.includes('Retry') && window.__records.filter(([m])=>m==='DeleteEntry').every(c=>c[1]==='connection-2')", 'Delete retry persisted on a new host');
   if (errors.length) throw new Error(JSON.stringify(errors));
-  console.log('Renderer smoke passed with connection, search, queue, editor and retry checks.');
+  console.log('Renderer smoke passed with connection, layout, explorer, terminal, search, queue, editor and retry checks.');
   await send('Browser.close');
 } finally {
   socket?.close(); chrome.kill(); server.close();

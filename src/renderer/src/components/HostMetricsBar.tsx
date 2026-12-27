@@ -1,5 +1,6 @@
+import { useDismiss } from '../hooks/useDismiss';
 import { Activity, ChevronDown, ChevronUp, CircleAlert, Cpu, HardDrive, MemoryStick } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
 import type { HostGpuSnapshot, HostMetricsSnapshot } from '../../../shared/contracts';
 
@@ -120,24 +121,7 @@ function GpuRow({ gpu }: { gpu: HostGpuSnapshot }) {
  */
 export function HostMetricsBar({ snapshot, error, lowDiskPercent = DEFAULT_LOW_DISK_PERCENT }: HostMetricsBarProps) {
   const [expanded, setExpanded] = useState(false);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!expanded) {
-      return;
-    }
-
-    function handlePointerDown(event: MouseEvent): void {
-      if (!panelRef.current?.contains(event.target as Node)) {
-        setExpanded(false);
-      }
-    }
-
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-    };
-  }, [expanded]);
+  const panelRef = useDismiss(expanded, () => setExpanded(false));
 
   if (error && !snapshot) {
     return (
@@ -178,6 +162,7 @@ export function HostMetricsBar({ snapshot, error, lowDiskPercent = DEFAULT_LOW_D
         onClick={() => {
           setExpanded((previous) => !previous);
         }}
+        aria-expanded={expanded}
         title="Remote host resources"
       >
         {snapshot.gpuAvailable ? (

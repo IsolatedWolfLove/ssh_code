@@ -34,6 +34,8 @@ SSH Studio is a desktop SSH workspace for working on remote machines without bou
 3. Edit files, run terminals, search the workspace, transfer files, and manage tunnels from the same window.
 4. Reconnect to saved sessions when the remote connection drops unexpectedly.
 
+Paste `ssh dev@server -p 2222` or `dev@server:2222` into Host to fill in the address, port and username. Pasted commands are never executed. Expand a saved host to pick a recent workspace. Use the explorer toolbar to create, upload or download files. Open Folder accepts a remote absolute path. Collapsing the terminal keeps sessions open, and panel sizes are saved locally.
+
 ## Requirements
 
 - Node.js and npm for development.
@@ -79,6 +81,15 @@ Installers are written to `release/`. Package on the target OS: Linux creates de
 
 | Shortcut | Action |
 | --- | --- |
+| `Ctrl/Cmd+F` | Find a saved host on the connection screen. Press Enter to connect to the first match |
+| `Ctrl/Cmd+F` | Filter visible names when the explorer has focus |
+| `Ctrl/Cmd+B` | Toggle the explorer outside a terminal |
+| `Ctrl/Cmd+Shift+O` | Open a remote folder |
+| `Ctrl/Cmd+Shift+U` | Upload to the selected folder or the selected file’s parent |
+| `Ctrl/Cmd` + backtick | Toggle the terminal or start a shell if none is open |
+| `Ctrl/Cmd+Shift` + backtick | Start a new terminal |
+| Arrows and `Enter` in the explorer | Select entries, expand folders or open files |
+| `F2`, `Delete` and `Shift+F10` in the explorer | Rename, confirm deletion or open the actions menu |
 | `Ctrl/Cmd+S` | Save the active editor tab |
 | `Ctrl/Cmd+Shift+F` | Open global workspace search |
 | `Ctrl/Cmd+Shift+P` | Open quick commands |

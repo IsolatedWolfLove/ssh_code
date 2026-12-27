@@ -19,9 +19,10 @@ interface RemoteEditorProps {
 const EDITOR_OPTIONS = {
   automaticLayout: true,
   fontFamily: '"IBM Plex Mono", "JetBrains Mono", monospace',
-  fontSize: getScaledFontSize(13),
+  fontSize: getScaledFontSize(14),
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
+  padding: { top: 12 },
   smoothScrolling: true,
   tabSize: 2,
 };
@@ -35,12 +36,12 @@ const handleMount: OnMount = (editor) => {
       inherit: true,
       rules: [],
       colors: {
-        'editor.background': '#111720',
+        'editor.background': '#11151e',
         'editor.foreground': '#dbe7f2',
-        'editorLineNumber.foreground': '#5c6b80',
+        'editorLineNumber.foreground': '#7e89a3',
         'editorLineNumber.activeForeground': '#dbe7f2',
-        'editorCursor.foreground': '#3dd9c7',
-        'editor.selectionBackground': '#214f63',
+        'editorCursor.foreground': '#9cb2ff',
+        'editor.selectionBackground': '#344573',
       },
     });
     themeDefined = true;
@@ -74,7 +75,7 @@ export function RemoteEditor({ isLoadingFile, language, tab, revealTarget, onRev
   }, [editor, revealTarget, onRevealed, tab.id]);
 
   useEffect(() => {
-    editor?.updateOptions({ fontSize: getScaledFontSize(13, fontScale) });
+    editor?.updateOptions({ fontSize: getScaledFontSize(14, fontScale) });
   }, [editor, fontScale]);
 
   return (

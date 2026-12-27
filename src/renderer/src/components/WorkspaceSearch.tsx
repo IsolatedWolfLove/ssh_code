@@ -1,3 +1,4 @@
+import { Modal } from './Modal';
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SearchRemoteFilesResult } from '../../../shared/contracts';
 import api from '../lib/api';
@@ -20,12 +21,10 @@ class SearchBoundary extends Component<{ children: ReactNode; onClose: () => voi
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="dialog-backdrop">
-        <div className="dialog-card" role="alert">
-          <p>Unable to display search results.</p>
-          <button className="secondary-button" onClick={this.props.onClose}>Close</button>
-        </div>
-      </div>
+      <Modal labelledBy="search-error" onDismiss={this.props.onClose}>
+        <p id="search-error">Unable to display search results.</p>
+        <button className="secondary-button" onClick={this.props.onClose}>Close</button>
+      </Modal>
     );
   }
 }
